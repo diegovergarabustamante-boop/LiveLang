@@ -1,0 +1,198 @@
+"""Live view of the captured window with the capture region and numbered text boxes."""
+from __future__ import annotations
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QWidget
+
+from ..config import Region
+
+
+class PreviewWidget(QWidget):
+    region_selected = Signal(object)  # Region (normalized) or None if cancelled
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(320, 240)
+        self.setMouseTracking(True)
+        self._image: QImage | None = None
+        self._array: np.ndarray | None = None  # keeps the QImage's memory alive
+        self._frozen = False
+        self._boxes = []
+        self._region: Region | None = None
+        self._selecting = False
+        self._drag_start: QPointF | None = None
+        self._drag_now: QPointF | None = None
+        self.placeholder = "Pick a window to capture"
+
+    # ------------------------------------------------------------ data
+
+    def set_frame(self, frame: np.ndarray, force: bool = False) -> None:
+        if self._frozen and not force:
+            return
+        self._array = frame
+        h, w = frame.shape[:2]
+        self._image = QImage(frame.data, w, h, frame.strides[0], QImage.Format.Format_BGR888)
+        self.update()
+
+    def clear_frame(self, placeholder: str) -> None:
+        self._image = self._array = None
+        self._boxes = []
+        self._frozen = False
+        self.placeholder = placeholder
+        self.update()
+
+    def set_boxes(self, boxes) -> None:
+        self._boxes = boxes
+        self.update()
+
+    def freeze(self, frame: np.ndarray, boxes) -> None:
+        self.set_frame(frame, force=True)
+        self._frozen = True
+        self._boxes = boxes
+        self.update()
+
+    def unfreeze(self) -> None:
+        self._frozen = False
+        self._boxes = []
+        self.update()
+
+    @property
+    def frozen(self) -> bool:
+        return self._frozen
+
+    def set_region(self, region: Region | None) -> None:
+        self._region = region
+        self.update()
+
+    def start_selecting(self) -> None:
+        self._selecting = True
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.update()
+
+    def cancel_selecting(self) -> None:
+        self._selecting = False
+        self._drag_start = self._drag_now = None
+        self.unsetCursor()
+        self.update()
+
+    # ------------------------------------------------------------ geometry
+
+    def _image_rect(self) -> QRectF:
+        if self._image is None:
+            return QRectF()
+        iw, ih = self._image.width(), self._image.height()
+        scale = min(self.width() / iw, self.height() / ih)
+        w, h = iw * scale, ih * scale
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def _to_widget(self, x: float, y: float, w: float, h: float) -> QRectF:
+        r = self._image_rect()
+        sx, sy = r.width() / self._image.width(), r.height() / self._image.height()
+        return QRectF(r.x() + x * sx, r.y() + y * sy, w * sx, h * sy)
+
+    def _norm_to_widget(self, region: Region) -> QRectF:
+        r = self._image_rect()
+        x, y, w, h = region
+        return QRectF(r.x() + x * r.width(), r.y() + y * r.height(), w * r.width(), h * r.height())
+
+    # ------------------------------------------------------------ mouse (region selection)
+
+    def mousePressEvent(self, e):
+        if self._selecting and e.button() == Qt.MouseButton.LeftButton and self._image is not None:
+            self._drag_start = self._drag_now = e.position()
+        elif self._selecting and e.button() == Qt.MouseButton.RightButton:
+            self.cancel_selecting()
+            self.region_selected.emit(None)
+
+    def mouseMoveEvent(self, e):
+        if self._drag_start is not None:
+            self._drag_now = e.position()
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self._drag_start is None or e.button() != Qt.MouseButton.LeftButton:
+            return
+        img = self._image_rect()
+        sel = QRectF(self._drag_start, e.position()).normalized().intersected(img)
+        self.cancel_selecting()
+        if sel.width() < 8 or sel.height() < 8:
+            self.region_selected.emit(None)
+            return
+        self.region_selected.emit(
+            (
+                (sel.x() - img.x()) / img.width(),
+                (sel.y() - img.y()) / img.height(),
+                sel.width() / img.width(),
+                sel.height() / img.height(),
+            )
+        )
+
+    def keyPressEvent(self, e):
+        if self._selecting and e.key() == Qt.Key.Key_Escape:
+            self.cancel_selecting()
+            self.region_selected.emit(None)
+        else:
+            super().keyPressEvent(e)
+
+    # ------------------------------------------------------------ painting
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor("#0e0e10"))
+        if self._image is None:
+            p.setPen(QColor("#8a8a8f"))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.placeholder)
+            return
+        img_rect = self._image_rect()
+        p.drawImage(img_rect, self._image)
+
+        if self._region and not self._selecting:
+            reg = self._norm_to_widget(self._region)
+            shade = QPainterPath()
+            shade.addRect(img_rect)
+            inner = QPainterPath()
+            inner.addRect(reg)
+            p.fillPath(shade.subtracted(inner), QColor(0, 0, 0, 110))
+            p.setPen(QPen(QColor("#ffffff"), 1.5, Qt.PenStyle.DashLine))
+            p.drawRect(reg)
+
+        badge_font = QFont(self.font())
+        badge_font.setBold(True)
+        badge_font.setPointSizeF(9)
+        p.setFont(badge_font)
+        for box in self._boxes:
+            color = QColor(box.color)
+            r = self._to_widget(*box.rect).adjusted(-3, -3, 3, 3)
+            p.setPen(QPen(color, 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(r, 3, 3)
+            d = 18
+            badge = QRectF(r.x() - d / 2, r.y() - d / 2, d, d)
+            p.setBrush(QBrush(color))
+            p.setPen(QPen(QColor("#000000"), 1))
+            p.drawEllipse(badge)
+            p.setPen(QColor("#000000"))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(box.num))
+
+        if self._selecting:
+            p.fillRect(img_rect, QColor(0, 0, 0, 90))
+            p.setPen(QColor("#ffffff"))
+            p.drawText(
+                img_rect.adjusted(0, 10, 0, 0),
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                "Drag to select the area to translate  ·  Esc / right-click to cancel",
+            )
+            if self._drag_start is not None and self._drag_now is not None:
+                p.setPen(QPen(QColor("#00E5FF"), 2))
+                p.setBrush(QColor(0, 229, 255, 40))
+                p.drawRect(QRectF(self._drag_start, self._drag_now).normalized())
+
+        if self._frozen:
+            p.setPen(QColor("#ffffff"))
+            p.setBrush(QColor(0, 0, 0, 170))
+            tag = QRectF(img_rect.right() - 150, img_rect.y() + 8, 142, 24)
+            p.drawRoundedRect(tag, 4, 4)
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, "SNAPSHOT (frozen)")

@@ -1,0 +1,396 @@
+"""Main window: toolbar, live preview (left) and translation chat (right)."""
+from __future__ import annotations
+
+import os
+import threading
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QSplitter,
+    QStatusBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import gpu
+from ..capture import WindowInfo, WindowSource, list_windows
+from ..config import CACHE_PATH, Settings
+from ..hotkey import GlobalHotkey
+from ..ocr import RapidOcrEngine, benchmark_providers
+from ..pipeline import Pipeline
+from ..translate import LANGUAGES, GoogleFreeTranslator, TranslationCache
+from .chat import ChatPanel
+from .preview import PreviewWidget
+
+MODES = {"story": "Story (dialogue box)", "battle": "Battle (full screen)"}
+
+
+class _Bridge(QObject):
+    """Delivers results from plain Python threads to the UI thread."""
+    ocr_ready = Signal(object, str, str)  # engine, status message, level
+    hotkey = Signal()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, settings: Settings):
+        super().__init__()
+        self.settings = settings
+        self.setWindowTitle("LiveLang")
+        self.resize(1400, 820)
+        self.pipeline: Pipeline | None = None
+        self.cache = TranslationCache(CACHE_PATH)
+        self.windows: list[WindowInfo] = []
+        self.current: WindowInfo | None = None
+        self._bridge = _Bridge()
+        self._bridge.ocr_ready.connect(self._on_ocr_ready)
+        self._bridge.hotkey.connect(self.take_snapshot)
+
+        self._build_ui()
+        self.refresh_windows(select_title=settings.last_window_title)
+
+        self.hotkey = GlobalHotkey(settings.snapshot_hotkey, self._bridge.hotkey.emit)
+        if not self.hotkey.ok:
+            self.chat.add_system(
+                f"Could not register the global hotkey {settings.snapshot_hotkey} "
+                "(another app may be using it). The Snapshot button still works.",
+                "warn",
+            )
+
+        self._save_timer = QTimer(self, interval=30_000, timeout=self.cache.save)
+        self._save_timer.start()
+
+        self.chat.add_system("Preparing OCR engine and checking for a GPU…")
+        threading.Thread(target=self._init_ocr, name="ocr-init", daemon=True).start()
+
+    # ------------------------------------------------------------ UI
+
+    def _build_ui(self) -> None:
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+
+        bar.addWidget(QLabel("Window:"))
+        self.window_combo = QComboBox()
+        self.window_combo.setMinimumWidth(280)
+        self.window_combo.setMaximumWidth(420)
+        self.window_combo.activated.connect(self._on_window_chosen)
+        bar.addWidget(self.window_combo)
+        refresh = QToolButton(text="⟳", toolTip="Refresh window list")
+        refresh.clicked.connect(lambda: self.refresh_windows(select_hwnd=self.current.hwnd if self.current else None))
+        bar.addWidget(refresh)
+
+        bar.addSpacing(12)
+        bar.addWidget(QLabel("Mode:"))
+        self.mode_combo = QComboBox()
+        for key, label in MODES.items():
+            self.mode_combo.addItem(label, key)
+        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(self.settings.mode)))
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        bar.addWidget(self.mode_combo)
+
+        self.region_btn = QPushButton("Select region")
+        self.region_btn.setToolTip("Drag a rectangle on the preview. Saved per window and per mode.")
+        self.region_btn.clicked.connect(self._start_region_select)
+        bar.addWidget(self.region_btn)
+        self.clear_region_btn = QToolButton(text="✕", toolTip="Clear region (use the whole window)")
+        self.clear_region_btn.clicked.connect(lambda: self._apply_region(None))
+        bar.addWidget(self.clear_region_btn)
+
+        bar.addSpacing(12)
+        self.src_combo, self.dst_combo = QComboBox(), QComboBox()
+        for code, name in LANGUAGES.items():
+            self.src_combo.addItem(name, code)
+            if code != "auto":
+                self.dst_combo.addItem(name, code)
+        self.src_combo.setCurrentIndex(max(0, self.src_combo.findData(self.settings.source_lang)))
+        self.dst_combo.setCurrentIndex(max(0, self.dst_combo.findData(self.settings.target_lang)))
+        self.src_combo.currentIndexChanged.connect(self._on_langs_changed)
+        self.dst_combo.currentIndexChanged.connect(self._on_langs_changed)
+        bar.addWidget(self.src_combo)
+        bar.addWidget(QLabel("→"))
+        bar.addWidget(self.dst_combo)
+
+        bar.addStretch(1)
+        self.snapshot_btn = QPushButton(f"📸 Translate this moment ({self.settings.snapshot_hotkey})")
+        self.snapshot_btn.clicked.connect(self.take_snapshot)
+        bar.addWidget(self.snapshot_btn)
+        self.start_btn = QPushButton("▶ Start")
+        self.start_btn.setCheckable(True)
+        self.start_btn.setMinimumWidth(90)
+        self.start_btn.toggled.connect(self._on_start_toggled)
+        bar.addWidget(self.start_btn)
+
+        self.preview = PreviewWidget()
+        self.preview.region_selected.connect(self._apply_region)
+        self.resume_btn = QPushButton("Resume live view")
+        self.resume_btn.hide()
+        self.resume_btn.clicked.connect(self._resume_live)
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.addWidget(self.preview, 1)
+        lv.addWidget(self.resume_btn)
+
+        self.chat = ChatPanel()
+        chat_box = QWidget()
+        cv = QVBoxLayout(chat_box)
+        cv.setContentsMargins(0, 0, 0, 0)
+        header = QHBoxLayout()
+        title = QLabel("TRANSLATIONS")
+        title.setStyleSheet("color: #efeff1; font-weight: bold; letter-spacing: 1px; padding: 4px;")
+        header.addWidget(title)
+        header.addStretch(1)
+        clear = QToolButton(text="Clear")
+        clear.clicked.connect(self.chat.clear)
+        header.addWidget(clear)
+        cv.addLayout(header)
+        cv.addWidget(self.chat, 1)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.addWidget(left)
+        split.addWidget(chat_box)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 1)
+        split.setSizes([1000, 400])
+
+        root = QWidget()
+        rv = QVBoxLayout(root)
+        rv.setContentsMargins(8, 8, 8, 4)
+        rv.addLayout(bar)
+        rv.addWidget(split, 1)
+        self.setCentralWidget(root)
+
+        self.status = QStatusBar()
+        self.gpu_label = QLabel("Detecting GPU…")
+        self.status.addPermanentWidget(self.gpu_label)
+        self.setStatusBar(self.status)
+
+        esc = QAction(self, shortcut=QKeySequence(Qt.Key.Key_Escape), triggered=self._resume_live)
+        self.addAction(esc)
+        self._set_ready(False)
+
+    def _set_ready(self, ready: bool) -> None:
+        self.start_btn.setEnabled(ready)
+        self.snapshot_btn.setEnabled(ready)
+        if not ready:
+            self.start_btn.setText("Loading OCR…")
+
+    # ------------------------------------------------------------ OCR / GPU init (background)
+
+    def _init_ocr(self) -> None:
+        info = gpu.detect()
+        cpu = "CPUExecutionProvider"
+        provider = cpu
+        if not info.has_gpu:
+            msg, level = "No dedicated GPU detected — running on CPU (translations will be a bit slower).", "warn"
+        elif not info.providers:
+            msg, level = f"GPU detected: {info.adapters[0]}, but no GPU runtime is installed — running on CPU.", "warn"
+        else:
+            if self.settings.ocr_provider and self.settings.ocr_provider_key == info.fingerprint:
+                provider, timings = self.settings.ocr_provider, None
+            else:
+                timings = benchmark_providers(info.providers + [cpu])
+                provider = min(timings, key=timings.get)
+                self.settings.ocr_provider, self.settings.ocr_provider_key = provider, info.fingerprint
+            label = gpu.PROVIDER_LABELS.get(provider, provider)
+            if provider != cpu:
+                msg, level = f"GPU detected: {info.adapters[0]} — using GPU acceleration ({label}).", "ok"
+            else:
+                detail = ""
+                if timings:
+                    detail = " (" + ", ".join(
+                        f"{gpu.PROVIDER_LABELS.get(p, p)} {t:.0f} ms" for p, t in sorted(timings.items(), key=lambda kv: kv[1])
+                    ) + ")"
+                msg = (
+                    f"GPU detected: {info.adapters[0]} — but the CPU was faster for this OCR model{detail}, "
+                    "so the CPU is used."
+                )
+                level = "info"
+        try:
+            engine = RapidOcrEngine(provider)
+        except Exception as ex:
+            if provider == cpu:
+                self._bridge.ocr_ready.emit(None, f"OCR engine failed to load: {ex}", "warn")
+                return
+            engine = RapidOcrEngine(cpu)
+            msg, level = f"GPU acceleration failed ({ex}) — running on CPU.", "warn"
+        self._bridge.ocr_ready.emit(engine, msg, level)
+
+    def _on_ocr_ready(self, engine, msg: str, level: str) -> None:
+        self.chat.add_system(msg, level)
+        self.gpu_label.setText(msg.split(" — ")[0] if " — " in msg else msg[:60])
+        self.gpu_label.setToolTip(msg)
+        if engine is None:
+            self.start_btn.setText("OCR unavailable")
+            return
+        self.settings.save()
+        self.pipeline = Pipeline(engine, GoogleFreeTranslator(), self.cache)
+        self.pipeline.frame_ready.connect(self.preview.set_frame)
+        self.pipeline.boxes_ready.connect(self._on_boxes)
+        self.pipeline.message_added.connect(self._on_message)
+        self.pipeline.translation_ready.connect(self.chat.set_translation)
+        self.pipeline.status.connect(lambda s: self.status.showMessage(s, 5000))
+        self._on_langs_changed()
+        self.pipeline.set_mode(self._mode())
+        self.pipeline.start()
+        if self.current:
+            self._open_window(self.current)
+        self.start_btn.setText("▶ Start")
+        self._set_ready(True)
+        self.chat.add_system(
+            "Ready. Pick the game window, choose a mode, select the region to watch and press Start. "
+            f"Press {self.settings.snapshot_hotkey} at any time to translate the whole screen at that moment."
+        )
+
+    # ------------------------------------------------------------ windows
+
+    def refresh_windows(self, select_title: str = "", select_hwnd: int | None = None) -> None:
+        self.windows = list_windows(exclude_pid=os.getpid())
+        self.window_combo.clear()
+        self.window_combo.addItem("— choose a window —", None)
+        for w in self.windows:
+            self.window_combo.addItem(w.label(), w.hwnd)
+        idx = 0
+        for i, w in enumerate(self.windows, start=1):
+            if (select_hwnd and w.hwnd == select_hwnd) or (select_title and w.title == select_title):
+                idx = i
+                break
+        self.window_combo.setCurrentIndex(idx)
+        if idx and (self.current is None or self.current.hwnd != self.windows[idx - 1].hwnd):
+            self._open_window(self.windows[idx - 1])
+
+    def _on_window_chosen(self, index: int) -> None:
+        hwnd = self.window_combo.itemData(index)
+        win = next((w for w in self.windows if w.hwnd == hwnd), None)
+        if win is None:
+            self.current = None
+            if self.pipeline:
+                self.pipeline.set_source(None)
+            self.preview.clear_frame("Pick a window to capture")
+            return
+        self._open_window(win)
+
+    def _open_window(self, win: WindowInfo) -> None:
+        self.current = win
+        self.settings.last_window_title = win.title
+        self.preview.unfreeze()
+        self.resume_btn.hide()
+        self._load_region()
+        if self.pipeline is None:
+            self.preview.clear_frame(f"Waiting for the OCR engine… ({win.title})")
+            return
+        self.preview.clear_frame(
+            f"Capturing “{win.title}”…\n\nIf nothing shows up, make sure the window is not minimized."
+        )
+        self.pipeline.set_source(WindowSource(win.hwnd))
+        self.status.showMessage(f"Capturing: {win.title}", 4000)
+
+    # ------------------------------------------------------------ mode / region / languages
+
+    def _mode(self) -> str:
+        return self.mode_combo.currentData()
+
+    def _on_mode_changed(self) -> None:
+        self.settings.mode = self._mode()
+        if self.pipeline:
+            self.pipeline.set_mode(self._mode())
+        self._load_region()
+
+    def _load_region(self) -> None:
+        region = None
+        if self.current:
+            prof = self.settings.profile(self.current.title)
+            region = prof.story_region if self._mode() == "story" else prof.battle_region
+        self.preview.set_region(region)
+        if self.pipeline:
+            self.pipeline.set_region(region)
+        self.clear_region_btn.setEnabled(region is not None)
+
+    def _start_region_select(self) -> None:
+        if self.current is None:
+            self.status.showMessage("Pick a window first.", 4000)
+            return
+        self.preview.setFocus()
+        self.preview.start_selecting()
+
+    def _apply_region(self, region) -> None:
+        if self.current is None:
+            return
+        if region is None and self.sender() is self.preview:
+            return  # selection cancelled: keep the old region
+        prof = self.settings.profile(self.current.title)
+        if self._mode() == "story":
+            prof.story_region = region
+        else:
+            prof.battle_region = region
+        self.settings.save()
+        self._load_region()
+
+    def _on_langs_changed(self) -> None:
+        self.settings.source_lang = self.src_combo.currentData()
+        self.settings.target_lang = self.dst_combo.currentData()
+        if self.pipeline:
+            self.pipeline.source_lang = self.settings.source_lang
+            self.pipeline.target_lang = self.settings.target_lang
+            self.pipeline.reset()
+
+    # ------------------------------------------------------------ run / results
+
+    def _on_start_toggled(self, on: bool) -> None:
+        if self.pipeline is None:
+            return
+        if on and self.current is None:
+            self.start_btn.setChecked(False)
+            self.status.showMessage("Pick a window first.", 4000)
+            return
+        if on and self._mode() == "story" and self.preview_region() is None:
+            self.chat.add_system(
+                "Tip: in Story mode, select just the dialogue box with “Select region” — "
+                "it is faster and much more accurate than the whole window.",
+                "warn",
+            )
+        self.pipeline.reset()
+        self.pipeline.translating = on
+        self.start_btn.setText("■ Stop" if on else "▶ Start")
+        if on:
+            self.chat.add_separator(f"{MODES[self._mode()]} · {self.current.title}")
+
+    def preview_region(self):
+        return self.pipeline.region if self.pipeline else None
+
+    def take_snapshot(self) -> None:
+        if self.pipeline is None or self.current is None:
+            return
+        self.status.showMessage("Snapshot: reading the whole window…", 4000)
+        self.pipeline.request_snapshot()
+
+    def _on_boxes(self, items, frozen_frame) -> None:
+        if frozen_frame is not None:
+            self.chat.add_separator(f"📸 Snapshot — {len(items)} text(s)")
+            self.preview.freeze(frozen_frame, items)
+            self.resume_btn.setText("Resume live view (Esc)")
+            self.resume_btn.show()
+        elif not self.preview.frozen:
+            self.preview.set_boxes(items)
+
+    def _on_message(self, item, pinned: bool) -> None:
+        self.chat.add_message(item.msg_id, item.num, item.color, item.text, pinned)
+
+    def _resume_live(self) -> None:
+        if self.preview.frozen:
+            self.preview.unfreeze()
+            self.resume_btn.hide()
+
+    def closeEvent(self, e) -> None:
+        self.hotkey.close()
+        if self.pipeline:
+            self.pipeline.stop()
+        self.cache.save()
+        self.settings.save()
+        super().closeEvent(e)
