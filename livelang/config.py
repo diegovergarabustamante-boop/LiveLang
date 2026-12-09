@@ -30,6 +30,8 @@ class Settings:
     target_lang: str = "en"
     mode: str = "story"  # story | battle
     snapshot_hotkey: str = "F9"
+    offline_model: str = ""  # id of the installed offline translation model to use ("" = none)
+    prefer_offline: bool = False  # try the offline model before the online services
     last_window_title: str = ""
     ocr_provider: str = ""  # cached benchmark winner, "" = not decided yet
     ocr_provider_key: str = ""  # adapter/runtime fingerprint the choice was made for

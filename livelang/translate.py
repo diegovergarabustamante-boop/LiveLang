@@ -31,6 +31,10 @@ class TranslationError(Exception):
     pass
 
 
+class UnsupportedPair(TranslationError):
+    """The backend can't handle this request at all (not a failure: no cooldown, just skip it)."""
+
+
 class Translator(Protocol):
     name: str
 
@@ -97,8 +101,16 @@ class FallbackTranslator:
     human-readable notices ("Google (free) is rate-limited - using MyMemory") for the UI.
     """
 
-    def __init__(self, backends: list[Translator], on_event: Callable[[str], None] | None = None):
-        self.backends = backends
+    def __init__(
+        self,
+        backends: list[Translator],
+        on_event: Callable[[str], None] | None = None,
+        offline: Translator | None = None,
+        prefer_offline: Callable[[], bool] = lambda: False,
+    ):
+        self._online = backends
+        self._offline = offline
+        self._prefer_offline = prefer_offline
         self.on_event = on_event or (lambda _msg: None)
         self._lock = threading.Lock()
         self._until: dict[str, float] = {}  # backend name -> monotonic time it may be tried again
@@ -106,14 +118,21 @@ class FallbackTranslator:
         self._active = ""
 
     @property
+    def backends(self) -> list[Translator]:
+        if self._offline is None:
+            return list(self._online)
+        return [self._offline, *self._online] if self._prefer_offline() else [*self._online, self._offline]
+
+    @property
     def name(self) -> str:
         return self._active or self.backends[0].name
 
     def _usable(self) -> list[Translator]:
         now = time.monotonic()
+        backends = self.backends
         with self._lock:
-            ok = [b for b in self.backends if self._until.get(b.name, 0) <= now]
-        return ok or self.backends[-1:]  # everything cooling down: still try the last resort
+            ok = [b for b in backends if self._until.get(b.name, 0) <= now]
+        return ok or backends[-1:]  # everything cooling down: still try the last resort
 
     def _failed(self, b: Translator, ex: Exception) -> None:
         with self._lock:
@@ -137,6 +156,8 @@ class FallbackTranslator:
         for b in self._usable():
             try:
                 out = translate_many(b, texts, source, target)
+            except UnsupportedPair:
+                continue
             except TranslationError as ex:
                 self._failed(b, ex)
                 errors.append(f"{b.name}: {ex}")
@@ -149,67 +170,18 @@ class FallbackTranslator:
         return self.translate_many([text], source, target)[0]
 
 
-class ArgosTranslator:
-    """Offline translation (Argos Translate / CTranslate2). No network, no rate limits.
+def build_translator(
+    on_event: Callable[[str], None] | None = None,
+    get_offline_model: Callable[[], str] = lambda: "",
+    prefer_offline: Callable[[], bool] = lambda: False,
+) -> FallbackTranslator:
+    """Online: Google first (best quality), MyMemory as backup. The offline model (chosen in the
+    Translation models dialog) is the last resort, or the first choice when `prefer_offline()`."""
+    from .models import OfflineTranslator
 
-    Needs `pip install argostranslate` and a one-time language-pair download
-    (`install_pair`). Languages without a direct pair are routed through English.
-    """
-
-    name = "Argos (offline)"
-
-    @staticmethod
-    def available() -> bool:
-        try:
-            import argostranslate.translate  # noqa: F401
-        except Exception:
-            return False
-        return True
-
-    @staticmethod
-    def has_pair(source: str, target: str) -> bool:
-        try:
-            import argostranslate.translate as at
-
-            langs = {l.code: l for l in at.get_installed_languages()}
-            s, t = langs.get(source.split("-")[0]), langs.get(target.split("-")[0])
-            return bool(s and t and s.get_translation(t))
-        except Exception:
-            return False
-
-    @staticmethod
-    def install_pair(source: str, target: str) -> None:
-        """Download missing models (direct pair, or via English). Blocking; run off the UI thread."""
-        import argostranslate.package as ap
-
-        ap.update_package_index()
-        avail = ap.get_available_packages()
-        s0, t0 = source.split("-")[0], target.split("-")[0]
-        hops = [(s0, t0)] if s0 == "en" or t0 == "en" else [(s0, "en"), ("en", t0)]
-        for a, b in hops:
-            pkg = next((p for p in avail if p.from_code == a and p.to_code == b), None)
-            if pkg is None:
-                raise TranslationError(f"No offline model for {a}→{b}")
-            ap.install_from_path(pkg.download())
-
-    def translate(self, text: str, source: str, target: str) -> str:
-        import argostranslate.translate as at
-
-        s0, t0 = source.split("-")[0], target.split("-")[0]
-        if s0 == "auto" or not self.has_pair(s0, t0):
-            raise TranslationError(f"offline model {source}→{target} not installed")
-        try:
-            return at.translate(text, s0, t0).strip()
-        except Exception as ex:
-            raise TranslationError(str(ex)) from ex
-
-
-def build_translator(on_event: Callable[[str], None] | None = None) -> FallbackTranslator:
-    """Google first (best quality), MyMemory as free online backup, offline model if installed."""
-    backends: list[Translator] = [GoogleFreeTranslator(), MyMemoryTranslator()]
-    if ArgosTranslator.available():
-        backends.append(ArgosTranslator())
-    return FallbackTranslator(backends, on_event)
+    chain: list[Translator] = [GoogleFreeTranslator(), MyMemoryTranslator()]
+    offline = OfflineTranslator(get_offline_model)
+    return FallbackTranslator(chain, on_event, offline=offline, prefer_offline=prefer_offline)
 
 
 def translate_many(translator: Translator, texts: list[str], source: str, target: str) -> list[str]:
