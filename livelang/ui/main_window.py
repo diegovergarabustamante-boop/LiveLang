@@ -127,9 +127,14 @@ class MainWindow(QMainWindow):
         self.models_btn.setToolTip("Download offline translation models (no internet, no rate limits)")
         self.models_btn.clicked.connect(lambda: ModelsDialog(self.settings, self).exec())
 
-        # Top bar: one toggle button per mode, then the two main actions.
-        bar = QHBoxLayout()
-        bar.setSpacing(6)
+        # Action bar above the game preview: modes on the left, Start centered over the game area,
+        # "Translate this moment" on the right. Equal stretch on both outer columns keeps Start centered.
+        bar = QGridLayout()
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setColumnStretch(0, 1)
+        bar.setColumnStretch(2, 1)
+        modes = QHBoxLayout()
+        modes.setSpacing(6)
         self.mode_group = QButtonGroup(self)
         self.mode_group.setExclusive(True)
         self.mode_buttons: dict[str, QPushButton] = {}
@@ -143,17 +148,17 @@ class MainWindow(QMainWindow):
             btn.setStyleSheet("QPushButton:checked { background: #9147ff; border-color: #b184ff; font-weight: bold; }")
             self.mode_group.addButton(btn)
             self.mode_buttons[key] = btn
-            bar.addWidget(btn)
+            modes.addWidget(btn)
         self.mode_group.buttonClicked.connect(lambda _b: self._on_mode_changed())
-        bar.addStretch(1)
-        self.snapshot_btn = QPushButton(f"📸 Translate this moment ({self.settings.snapshot_hotkey})")
-        self.snapshot_btn.clicked.connect(self.take_snapshot)
-        bar.addWidget(self.snapshot_btn)
+        bar.addLayout(modes, 0, 0, Qt.AlignmentFlag.AlignLeft)
         self.start_btn = QPushButton("▶ Start")
         self.start_btn.setCheckable(True)
-        self.start_btn.setMinimumWidth(90)
+        self.start_btn.setMinimumWidth(110)
         self.start_btn.toggled.connect(self._on_start_toggled)
-        bar.addWidget(self.start_btn)
+        bar.addWidget(self.start_btn, 0, 1)
+        self.snapshot_btn = QPushButton(f"📸 Translate this moment ({self.settings.snapshot_hotkey})")
+        self.snapshot_btn.clicked.connect(self.take_snapshot)
+        bar.addWidget(self.snapshot_btn, 0, 2, Qt.AlignmentFlag.AlignRight)
 
         self.preview = PreviewWidget()
         self.preview.region_selected.connect(self._apply_region)
@@ -163,6 +168,7 @@ class MainWindow(QMainWindow):
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
+        lv.addLayout(bar)
         lv.addWidget(self.preview, 1)
         lv.addWidget(self.resume_btn)
 
@@ -230,7 +236,6 @@ class MainWindow(QMainWindow):
         root = QWidget()
         rv = QVBoxLayout(root)
         rv.setContentsMargins(8, 8, 8, 4)
-        rv.addLayout(bar)
         rv.addWidget(split, 1)
         self.setCentralWidget(root)
 
