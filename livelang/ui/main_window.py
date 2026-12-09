@@ -31,7 +31,7 @@ from ..hotkey import GlobalHotkey
 from ..ocr import RapidOcrEngine, benchmark_providers
 from ..pipeline import Pipeline
 from ..translate import LANGUAGES, TranslationCache, build_translator
-from .chat import ChatPanel
+from .chat import ChatPanel, NoticeBoard
 from .collapsible import CollapsibleSection
 from .models_dialog import ModelsDialog
 from .preview import PreviewWidget
@@ -85,7 +85,7 @@ class MainWindow(QMainWindow):
         self._save_timer = QTimer(self, interval=30_000, timeout=self.cache.save)
         self._save_timer.start()
 
-        self.chat.add_system("Preparing OCR engine and checking for a GPU…")
+        self.notices.add("Preparing OCR engine and checking for a GPU…")
         threading.Thread(target=self._init_ocr, name="ocr-init", daemon=True).start()
         QTimer.singleShot(3000, lambda: self.check_for_updates(user_initiated=False))  # once per launch
 
@@ -162,6 +162,7 @@ class MainWindow(QMainWindow):
         lv.addWidget(self.resume_btn)
 
         self.chat = ChatPanel()
+        self.notices = NoticeBoard()  # startup notes pinned above the chat, self-expiring
         chat_box = QWidget()
         cv = QVBoxLayout(chat_box)
         cv.setContentsMargins(0, 0, 0, 0)
@@ -186,8 +187,10 @@ class MainWindow(QMainWindow):
         header.addWidget(title, 0, 0)
         clear = QToolButton(text="Clear")
         clear.clicked.connect(self.chat.clear)
+        clear.clicked.connect(self.notices.clear)
         header.addWidget(clear, 0, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         cv.addLayout(header)
+        cv.addWidget(self.notices)
         cv.addWidget(self.chat, 1)
 
         split = QSplitter(Qt.Orientation.Horizontal)
@@ -289,7 +292,7 @@ class MainWindow(QMainWindow):
         # The status bar always shows the GPU state; the chat only repeats it when there is something
         # to explain (fallback to CPU, benchmark result), so the happy path isn't announced twice.
         if level != "ok":
-            self.chat.add_system(msg, level)
+            self.notices.add(msg, level)
         self.gpu_label.setText(msg.split(" — ")[0] if " — " in msg else msg[:60])
         self.gpu_label.setToolTip(msg)
         if engine is None:
@@ -313,7 +316,7 @@ class MainWindow(QMainWindow):
             self._open_window(self.current)
         self.start_btn.setText("▶ Start")
         self._set_ready(True)
-        self.chat.add_system(
+        self.notices.add(
             "Ready. Pick the game window, choose a mode, select the region to watch and press Start. "
             f"Press {self.settings.snapshot_hotkey} at any time to translate the whole screen at that moment."
         )

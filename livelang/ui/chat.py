@@ -46,6 +46,49 @@ class _Message(QFrame):
             self.translation.setStyleSheet("color: #ff6b6b; font-size: 12px; font-style: italic;")
 
 
+class NoticeBoard(QWidget):
+    """Short-lived status notes pinned above the chat (startup progress, GPU fallbacks...).
+
+    Each note removes itself after `timeout_s`; the board hides when it is empty so it takes no space.
+    """
+
+    COLORS = {"info": "#adadb8", "warn": "#ffb86b", "ok": "#7CFF4F"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("background: #0e0e10;")
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(6, 4, 6, 0)
+        self._layout.setSpacing(2)
+        self.hide()
+
+    def add(self, text: str, level: str = "info", timeout_s: float = 60) -> None:
+        lbl = QLabel(text)
+        lbl.setWordWrap(True)
+        lbl.setStyleSheet(
+            f"color: {self.COLORS.get(level, self.COLORS['info'])}; font-size: 11px; font-style: italic; padding: 2px 4px;"
+        )
+        self._layout.addWidget(lbl)
+        self.show()
+        timer = QTimer(lbl)  # parented to the label: deleting the label cancels the timer
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._remove(lbl))
+        timer.start(int(timeout_s * 1000))
+
+    def _remove(self, lbl: QLabel) -> None:
+        self._layout.removeWidget(lbl)
+        lbl.deleteLater()
+        if self._layout.count() == 0:
+            self.hide()
+
+    def clear(self) -> None:
+        while self._layout.count():
+            w = self._layout.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        self.hide()
+
+
 class ChatPanel(QScrollArea):
     def __init__(self, parent=None):
         super().__init__(parent)
