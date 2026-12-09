@@ -54,6 +54,9 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = settings
         self.setWindowTitle("LiveLang")
+        # Qt only shows tooltips on the *active* window. LiveLang sits next to the game, which usually has the
+        # focus, so without this the option/button tooltips would never appear while hovering.
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
         self.resize(1400, 820)
         self.pipeline: Pipeline | None = None
         self.cache = TranslationCache(CACHE_PATH)
