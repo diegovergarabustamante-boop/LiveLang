@@ -169,6 +169,37 @@ QPushButton[variant="mode"]:checked {{
     background: {rgba(CYAN, 38)}; color: {CYAN}; border: 1px solid {CYAN};
 }}
 
+/* Story | Battle: one segmented control */
+QFrame#segmented {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QPushButton[variant="segment"] {{
+    background: transparent; border: none; border-radius: 7px; padding: 5px 14px 5px 10px; min-width: 76px;
+    color: {TEXT_MUTED}; font-family: "{HEADING_FONT}"; font-weight: 600; letter-spacing: 2px;
+}}
+QPushButton[variant="segment"]:hover {{ color: {CYAN}; background: {rgba(CYAN, 18)}; }}
+QPushButton[variant="segment"]:checked {{
+    color: {BG}; background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {CYAN}, stop:1 #4f9dff);
+}}
+
+/* Translate this moment: icon + label + keycap */
+QPushButton[variant="snapshot"] {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {rgba(CYAN, 26)}, stop:1 {rgba(MAGENTA, 26)});
+    border: 1px solid {CYAN_DEEP}; border-radius: 9px; padding: 0;
+}}
+QPushButton[variant="snapshot"]:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {rgba(CYAN, 55)}, stop:1 {rgba(MAGENTA, 55)});
+    border-color: {CYAN};
+}}
+QPushButton[variant="snapshot"]:pressed {{ background: {rgba(CYAN, 80)}; }}
+QPushButton[variant="snapshot"]:disabled {{ background: {SURFACE}; border-color: {BORDER}; }}
+QPushButton[variant="snapshot"] QLabel {{ color: {CYAN}; background: transparent; border: none; }}
+QPushButton[variant="snapshot"] QLabel:disabled {{ color: {TEXT_DIM}; }}
+QLabel#snapText {{ font-family: "{HEADING_FONT}"; font-weight: 600; letter-spacing: 1px; font-size: 9pt; }}
+QPushButton[variant="snapshot"] QLabel#keycap {{
+    color: {TEXT}; background: {SURFACE_2}; border: 1px solid {BORDER_HI}; border-bottom: 2px solid {BORDER_HI};
+    border-radius: 4px; padding: 0 5px; font-family: "{HEADING_FONT}"; font-weight: 600; font-size: 8pt;
+}}
+QPushButton[variant="snapshot"] QLabel#keycap:disabled {{ color: {TEXT_DIM}; border-color: {BORDER}; }}
+
 QPushButton[variant="accent"] {{ border: 1px solid {CYAN_DEEP}; color: {CYAN}; background: {rgba(CYAN, 18)}; }}
 QPushButton[variant="accent"]:hover {{ border-color: {CYAN}; background: {rgba(CYAN, 45)}; color: #ffffff; }}
 

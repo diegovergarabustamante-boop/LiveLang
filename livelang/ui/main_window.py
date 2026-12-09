@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import threading
 
-from PySide6.QtCore import QByteArray, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -38,6 +38,8 @@ from .collapsible import CollapsibleSection
 from . import effects, theme
 from .flags import flag_icon
 from .help import with_help
+from .icons import icon as line_icon
+from .icons import pixmap as line_pixmap
 from .models_dialog import ModelsDialog
 from .preview import PreviewWidget
 
@@ -46,6 +48,39 @@ MODE_BUTTONS = {  # key -> (button label, tooltip)
     "story": ("Story", "Dialogue box: watches a fixed region and translates once the text stops changing."),
     "battle": ("Battle", "Full screen: detects text anywhere in the capture region (stylized text, lower accuracy)."),
 }
+
+
+class _SnapshotButton(QPushButton):
+    """"Translate this moment": viewfinder icon, label and the hotkey drawn as a keycap."""
+
+    def __init__(self, hotkey: str):
+        super().__init__()
+        self.setProperty("variant", "snapshot")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 5, 8, 5)
+        row.setSpacing(8)
+        self._icon = QLabel()
+        self.text_label = QLabel("TRANSLATE THIS MOMENT")
+        self.text_label.setObjectName("snapText")
+        self.keycap = QLabel(hotkey)
+        self.keycap.setObjectName("keycap")
+        for w in (self._icon, self.text_label, self.keycap):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            row.addWidget(w)
+        self._refresh_icon()
+        self.setMinimumSize(row.sizeHint())
+
+    def sizeHint(self):
+        return self.layout().sizeHint()
+
+    def _refresh_icon(self) -> None:
+        self._icon.setPixmap(line_pixmap("snapshot", theme.CYAN if self.isEnabled() else theme.TEXT_DIM))
+
+    def changeEvent(self, e) -> None:
+        if e.type() == QEvent.Type.EnabledChange:
+            self._refresh_icon()
+        super().changeEvent(e)
 
 
 class _Bridge(QObject):
@@ -139,26 +174,30 @@ class MainWindow(QMainWindow):
         bar.setContentsMargins(0, 0, 0, 0)
         bar.setColumnStretch(0, 1)
         bar.setColumnStretch(2, 1)
-        modes = QHBoxLayout()
-        modes.setSpacing(6)
+        seg = QFrame()
+        seg.setObjectName("segmented")  # Story | Battle as one segmented control
+        modes = QHBoxLayout(seg)
+        modes.setContentsMargins(3, 3, 3, 3)
+        modes.setSpacing(2)
         self.mode_group = QButtonGroup(self)
         self.mode_group.setExclusive(True)
         self.mode_buttons: dict[str, QPushButton] = {}
         current_mode = self.settings.mode if self.settings.mode in MODE_BUTTONS else "story"
         for key, (label, tip) in MODE_BUTTONS.items():
-            btn = QPushButton(label)
+            btn = QPushButton(" " + label.upper())  # leading space: air between the icon and the label
+            btn.setIcon(line_icon(key))
+            btn.setIconSize(QSize(16, 16))
             btn.setCheckable(True)
             btn.setChecked(key == current_mode)
             btn.setToolTip(tip)
-            btn.setMinimumWidth(80)
-            btn.setProperty("variant", "mode")
+            btn.setProperty("variant", "segment")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            effects.glow_on_hover(btn, theme.CYAN, 14)
             self.mode_group.addButton(btn)
             self.mode_buttons[key] = btn
             modes.addWidget(btn)
         self.mode_group.buttonClicked.connect(lambda _b: self._on_mode_changed())
-        bar.addLayout(modes, 0, 0, Qt.AlignmentFlag.AlignLeft)
+        effects.glow_on_hover(seg, theme.CYAN, 14)
+        bar.addWidget(seg, 0, 0, Qt.AlignmentFlag.AlignLeft)
         self.start_btn = QPushButton("▶ Start")
         self.start_btn.setCheckable(True)
         self.start_btn.setMinimumWidth(130)
@@ -167,16 +206,15 @@ class MainWindow(QMainWindow):
         self.start_pulse = effects.Pulse(self.start_btn, theme.MAGENTA)  # breathes while translating
         self.start_btn.toggled.connect(self._on_start_toggled)
         bar.addWidget(self.start_btn, 0, 1)
-        self.snapshot_btn = QPushButton(f"📸 Translate this moment ({self.settings.snapshot_hotkey})")
+        self.snapshot_btn = _SnapshotButton(self.settings.snapshot_hotkey)
         self.snapshot_btn.clicked.connect(self.take_snapshot)
         self.snapshot_btn.setToolTip(
             "Freeze the current frame and run the most thorough reading on it. "
             "Handy for text that flashes by in battles. Works with the global hotkey, even while the game has focus."
         )
-        self.snapshot_btn.setProperty("variant", "accent")  # cyan: stands out from Start without shouting
-        self.snapshot_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         effects.glow_on_hover(self.snapshot_btn, theme.CYAN, 18)
         bar.addWidget(self.snapshot_btn, 0, 2, Qt.AlignmentFlag.AlignRight)
+        bar.setContentsMargins(0, 0, 4, 0)  # a little air between the snapshot button and the splitter
 
         self.preview = PreviewWidget()
         self.preview.set_quality(self.settings.preview_quality)
