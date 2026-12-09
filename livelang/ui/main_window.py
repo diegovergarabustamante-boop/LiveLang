@@ -241,8 +241,8 @@ class MainWindow(QMainWindow):
 
         def labelled_grid() -> QGridLayout:
             g = QGridLayout()
-            g.setHorizontalSpacing(8)
-            g.setVerticalSpacing(6)
+            g.setHorizontalSpacing(10)
+            g.setVerticalSpacing(10)
             g.setColumnMinimumWidth(0, 72)  # same label column in every section, so the fields line up
             g.setColumnStretch(1, 1)
             return g
@@ -405,8 +405,8 @@ class MainWindow(QMainWindow):
         """How the live view of the game looks: frame rate and scaling quality."""
         sec = CollapsibleSection("PREVIEW", sub=True)
         grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
         grid.setColumnStretch(0, 1)
 
         fps_tip = (
@@ -516,8 +516,8 @@ class MainWindow(QMainWindow):
         sec = CollapsibleSection("DETECTION TIMING", sub=True)
         self.timing_boxes: dict[str, QSpinBox | QDoubleSpinBox] = {}
         grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
         grid.setColumnStretch(0, 1)
         row = 0
         for mode, fields in self._TIMING_ROWS.items():

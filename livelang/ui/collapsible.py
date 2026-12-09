@@ -32,7 +32,7 @@ class CollapsibleSection(QWidget):
             self.header.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             self.header.setStyleSheet(
                 f"QToolButton {{ color: {theme.TEXT_MUTED}; font-family: '{theme.HEADING_FONT}'; font-weight: 600;"
-                " letter-spacing: 2px; font-size: 8pt; padding: 3px 8px 3px 2px; border: none; border-radius: 5px;"
+                " letter-spacing: 2px; font-size: 8pt; padding: 3px 10px; border: none; border-radius: 5px;"
                 " background: transparent; }"
                 f"QToolButton:hover {{ color: {theme.CYAN}; background: {theme.rgba(theme.CYAN, 22)}; }}"
             )
@@ -55,10 +55,11 @@ class CollapsibleSection(QWidget):
             self.body.setStyleSheet(
                 f"#subSectionBody {{ border-left: 2px solid {theme.rgba(theme.CYAN, 70)}; margin-left: 5px; }}"
             )
-            self.body_layout.setContentsMargins(12, 2, 0, 8)
+            self.body_layout.setContentsMargins(14, 6, 2, 10)
+            self.body_layout.setSpacing(8)
         else:
-            self.body_layout.setContentsMargins(8, 2, 8, 6)
-        self.body_layout.setSpacing(4)
+            self.body_layout.setContentsMargins(8, 4, 8, 8)
+            self.body_layout.setSpacing(12)  # room between the sub-sections
 
         if not expanded:
             self.body.hide()
@@ -71,7 +72,7 @@ class CollapsibleSection(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         if sub:
-            lay.addWidget(self.header, 0, Qt.AlignmentFlag.AlignLeft)
+            lay.addWidget(self.header, 0, Qt.AlignmentFlag.AlignHCenter)
         else:
             lay.addWidget(self.header)
         lay.addWidget(self.body)
