@@ -321,9 +321,8 @@ class MainWindow(QMainWindow):
     }
 
     def _build_timing_section(self) -> CollapsibleSection:
-        """Detection timing: collapsed by default, one spin box per value, with a reset to the defaults."""
-        sec = CollapsibleSection("DETECTION TIMING", expanded=False)
-        sec.header.setToolTip("When LiveLang reads the screen (click to expand)")
+        """Detection timing: open by default (the user can fold it), one spin box per value, with a reset."""
+        sec = CollapsibleSection("DETECTION TIMING")
         self.timing_boxes: dict[str, QSpinBox | QDoubleSpinBox] = {}
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
