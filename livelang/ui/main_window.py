@@ -241,6 +241,11 @@ class MainWindow(QMainWindow):
         )
         self.cuda_box.toggled.connect(self._on_cuda_toggled)
         translation.body_layout.addWidget(self.cuda_box)
+        translation.body_layout.addWidget(self._reset_button(
+            "Restore the default languages (Japanese → English) and turn the GPU (CUDA) option back on.\n"
+            "Downloaded models and the model chosen in Translation models… are kept.",
+            self._reset_translation,
+        ))
         self.options.body_layout.addWidget(translation)
 
         # PREVIEW: how the game view and its numbered boxes look
@@ -254,6 +259,10 @@ class MainWindow(QMainWindow):
         self.reading_order_box.toggled.connect(self._on_reading_order_toggled)
         preview = self._build_preview_section()
         preview.body_layout.addWidget(self.reading_order_box)
+        preview.body_layout.addWidget(self._reset_button(
+            "Restore the default preview: 30 fps, High quality, Medium sharpening, numbers in reading order.",
+            self._reset_preview,
+        ))
         self.options.body_layout.addWidget(preview)
 
         # DETECTION TIMING: when to read
@@ -479,10 +488,9 @@ class MainWindow(QMainWindow):
                 grid.addWidget(box, row, 1)
                 row += 1
         sec.body_layout.addLayout(grid)
-        reset = QPushButton("Reset to defaults")
-        reset.setToolTip("Restore the original timing values (the ones LiveLang was tuned with).")
-        reset.clicked.connect(self._reset_timing)
-        sec.body_layout.addWidget(reset)
+        sec.body_layout.addWidget(self._reset_button(
+            "Restore the original timing values (the ones LiveLang was tuned with).", self._reset_timing
+        ))
         return sec
 
     def _on_timing_changed(self, name: str) -> None:
@@ -490,6 +498,28 @@ class MainWindow(QMainWindow):
         self.settings.save()
         if self.pipeline:
             self.pipeline.set_timing(self.settings.timing)
+
+    @staticmethod
+    def _reset_button(tooltip: str, slot) -> QPushButton:
+        """The same "Reset to defaults" button at the bottom of every Options section."""
+        btn = QPushButton("Reset to defaults")
+        btn.setToolTip(tooltip)
+        btn.clicked.connect(slot)
+        return btn
+
+    def _reset_translation(self) -> None:
+        d = Settings()
+        # Each control's change handler saves and applies the new value, as if the user had picked it.
+        self.src_combo.setCurrentIndex(max(0, self.src_combo.findData(d.source_lang)))
+        self.dst_combo.setCurrentIndex(max(0, self.dst_combo.findData(d.target_lang)))
+        self.cuda_box.setChecked(d.use_cuda)
+
+    def _reset_preview(self) -> None:
+        d = Settings()
+        self.fps_combo.setCurrentIndex(max(0, self.fps_combo.findData(d.preview_fps)))
+        self.quality_combo.setCurrentIndex(max(0, self.quality_combo.findData(d.preview_quality)))
+        self.sharpen_combo.setCurrentIndex(max(0, self.sharpen_combo.findData(d.preview_sharpen)))
+        self.reading_order_box.setChecked(d.reading_order_numbers)
 
     def _reset_timing(self) -> None:
         defaults = DetectionTiming()
