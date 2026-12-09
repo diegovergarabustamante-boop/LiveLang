@@ -35,6 +35,7 @@ from ..pipeline import Pipeline
 from ..translate import LANGUAGES, TranslationCache, build_translator
 from .chat import ChatPanel, NoticeBoard
 from .collapsible import CollapsibleSection
+from .help import with_help
 from .models_dialog import ModelsDialog
 from .preview import PreviewWidget
 
@@ -105,7 +106,6 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         # Controls that live in the OPTIONS panel (created here, laid out below).
         self.window_combo = QComboBox()
-        self.window_combo.setToolTip("The game or app window to capture")
         self.window_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.window_combo.setMinimumContentsLength(12)
         self.window_combo.activated.connect(self._on_window_chosen)
@@ -114,13 +114,10 @@ class MainWindow(QMainWindow):
             lambda: self.refresh_windows(select_hwnd=self.current.hwnd if self.current else None)
         )
         self.region_btn = QPushButton("Select region")
-        self.region_btn.setToolTip("Drag a rectangle on the preview. Saved per window and per mode.")
         self.region_btn.clicked.connect(self._start_region_select)
         self.clear_region_btn = QToolButton(text="✕", toolTip="Clear region (use the whole window)")
         self.clear_region_btn.clicked.connect(lambda: self._apply_region(None))
         self.src_combo, self.dst_combo = QComboBox(), QComboBox()
-        self.src_combo.setToolTip("Language of the text on screen (Auto-detect works for most games)")
-        self.dst_combo.setToolTip("Language to translate into")
         for code, name in LANGUAGES.items():
             self.src_combo.addItem(name, code)
             if code != "auto":
@@ -130,7 +127,6 @@ class MainWindow(QMainWindow):
         self.src_combo.currentIndexChanged.connect(self._on_langs_changed)
         self.dst_combo.currentIndexChanged.connect(self._on_langs_changed)
         self.models_btn = QPushButton("🌐 Translation models…")
-        self.models_btn.setToolTip("Download offline translation models (no internet, no rate limits)")
         self.models_btn.clicked.connect(lambda: ModelsDialog(self.settings, self).exec())
 
         # Action bar above the game preview: modes on the left, Start centered over the game area,
@@ -208,12 +204,15 @@ class MainWindow(QMainWindow):
         # CAPTURE: what to read
         capture = CollapsibleSection("CAPTURE", sub=True)
         grid = labelled_grid()
-        grid.addWidget(QLabel("Window", toolTip=self.window_combo.toolTip()), 0, 0)
+        grid.addWidget(with_help(QLabel("Window"), "The game or app window to capture.\n"
+                                 "It keeps working when the window is partly covered. ⟳ refreshes the list."), 0, 0)
         row = QHBoxLayout()
         row.addWidget(self.window_combo, 1)
         row.addWidget(self.refresh_btn)
         grid.addLayout(row, 0, 1)
-        grid.addWidget(QLabel("Region", toolTip=self.region_btn.toolTip()), 1, 0)
+        grid.addWidget(with_help(QLabel("Region"), "Drag a rectangle on the preview to read only that part of the "
+                                 "window (for example the dialogue box).\nSaved per window and per mode. "
+                                 "✕ clears it, so the whole window is read."), 1, 0)
         row = QHBoxLayout()
         row.addWidget(self.region_btn, 1)
         row.addWidget(self.clear_region_btn)
@@ -224,33 +223,38 @@ class MainWindow(QMainWindow):
         # TRANSLATION: languages and engines
         translation = CollapsibleSection("TRANSLATION", sub=True)
         grid = labelled_grid()
-        grid.addWidget(QLabel("Languages", toolTip="Source language → language to translate into"), 0, 0)
+        grid.addWidget(with_help(QLabel("Languages"), "Language of the text on screen → language to translate into.\n"
+                                 "Auto-detect works for most games."), 0, 0)
         row = QHBoxLayout()
         row.addWidget(self.src_combo, 1)
         row.addWidget(QLabel("→"))
         row.addWidget(self.dst_combo, 1)
         grid.addLayout(row, 0, 1)
-        grid.addWidget(self.models_btn, 1, 0, 1, 2)
+        grid.addWidget(with_help(self.models_btn, "Download offline translation models: they run on your PC, "
+                                 "with no internet and no rate limits,\nand you choose which one to use. "
+                                 "Without one, LiveLang uses free online services.", stretch=False), 1, 0, 1, 2)
         translation.body_layout.addLayout(grid)
         self.cuda_box = QCheckBox("Use GPU (CUDA) for offline translation")
         self.cuda_box.setChecked(self.settings.use_cuda)
-        self.cuda_box.setToolTip(
+        cuda_tip = (
             "Runs offline translation models on your NVIDIA GPU when that is faster (needs the CUDA libraries "
             "from Translation models…).\nTurn it off if your PC lags while playing: models then run on the CPU, "
             "which is slower but leaves the GPU to the game. Applies immediately.\n"
             "Text recognition (OCR) is not affected by this option."
         )
         self.cuda_box.toggled.connect(self._on_cuda_toggled)
-        translation.body_layout.addWidget(self.cuda_box)
+        cuda_row = with_help(self.cuda_box, cuda_tip)
+        self.cuda_help = cuda_row.help_icon
+        translation.body_layout.addWidget(cuda_row)
         self.show_original_box = QCheckBox("Show the original text under each translation")
         self.show_original_box.setChecked(self.settings.chat_show_original)
-        self.show_original_box.setToolTip(
+        show_original_tip = (
             "Shows the text that was read from the game (small, grey) under each translation in the chat.\n"
             "Turn it off for a cleaner chat: you can still see the original by hovering over a translation.\n"
             "Applies to the messages already in the chat too."
         )
         self.show_original_box.toggled.connect(self._on_show_original_toggled)
-        translation.body_layout.addWidget(self.show_original_box)
+        translation.body_layout.addWidget(with_help(self.show_original_box, show_original_tip))
         translation.body_layout.addWidget(self._reset_button(
             "Restore the default languages (Japanese → English), turn the GPU (CUDA) option back on and show\n"
             "the original text in the chat again.\n"
@@ -262,14 +266,14 @@ class MainWindow(QMainWindow):
         # PREVIEW: how the game view and its numbered boxes look
         self.reading_order_box = QCheckBox("Number boxes in reading order")
         self.reading_order_box.setChecked(self.settings.reading_order_numbers)
-        self.reading_order_box.setToolTip(
+        reading_order_tip = (
             "Numbers the detected texts by position: the topmost text is 1, then the ones on the same "
             "line from left to right, then the next line down.\nOff: numbers follow detection order, "
             "which can jump around the screen."
         )
         self.reading_order_box.toggled.connect(self._on_reading_order_toggled)
         preview = self._build_preview_section()
-        preview.body_layout.addWidget(self.reading_order_box)
+        preview.body_layout.addWidget(with_help(self.reading_order_box, reading_order_tip))
         preview.body_layout.addWidget(self._reset_button(
             "Restore the default preview: 30 fps, High quality, Medium sharpening, numbers in reading order.",
             self._reset_preview,
@@ -364,10 +368,7 @@ class MainWindow(QMainWindow):
             self.fps_combo.addItem(f"{fps} fps", fps)
         self.fps_combo.setCurrentIndex(max(0, self.fps_combo.findData(self.settings.preview_fps)))
         self.fps_combo.currentIndexChanged.connect(self._on_preview_fps_changed)
-        fps_lbl = QLabel("Frame rate")
-        for w in (fps_lbl, self.fps_combo):
-            w.setToolTip(fps_tip)
-        grid.addWidget(fps_lbl, 0, 0)
+        grid.addWidget(with_help(QLabel("Frame rate"), fps_tip), 0, 0)
         grid.addWidget(self.fps_combo, 0, 1)
 
         q_tip = (
@@ -381,10 +382,7 @@ class MainWindow(QMainWindow):
             self.quality_combo.addItem(label, key)
         self.quality_combo.setCurrentIndex(max(0, self.quality_combo.findData(self.settings.preview_quality)))
         self.quality_combo.currentIndexChanged.connect(self._on_preview_quality_changed)
-        q_lbl = QLabel("Image quality")
-        for w in (q_lbl, self.quality_combo):
-            w.setToolTip(q_tip)
-        grid.addWidget(q_lbl, 1, 0)
+        grid.addWidget(with_help(QLabel("Image quality"), q_tip), 1, 0)
         grid.addWidget(self.quality_combo, 1, 1)
 
         sh_tip = (
@@ -401,9 +399,7 @@ class MainWindow(QMainWindow):
         self.sharpen_combo.setCurrentIndex(max(0, self.sharpen_combo.findData(self.settings.preview_sharpen)))
         self.sharpen_combo.currentIndexChanged.connect(self._on_preview_sharpen_changed)
         self.sharpen_lbl = QLabel("Sharpening")
-        for w in (self.sharpen_lbl, self.sharpen_combo):
-            w.setToolTip(sh_tip)
-        grid.addWidget(self.sharpen_lbl, 2, 0)
+        grid.addWidget(with_help(self.sharpen_lbl, sh_tip), 2, 0)
         grid.addWidget(self.sharpen_combo, 2, 1)
         self._sync_sharpen_enabled()
         sec.body_layout.addLayout(grid)
@@ -490,12 +486,9 @@ class MainWindow(QMainWindow):
                 box.setValue(value)
                 box.setKeyboardTracking(False)  # apply on Enter/focus-out/arrows, not on every typed digit
                 box.setMinimumWidth(96)
-                lbl = QLabel(label)
-                for w in (lbl, box):
-                    w.setToolTip(tip)
                 box.valueChanged.connect(lambda _v, n=name: self._on_timing_changed(n))
                 self.timing_boxes[name] = box
-                grid.addWidget(lbl, row, 0)
+                grid.addWidget(with_help(QLabel(label), tip), row, 0)
                 grid.addWidget(box, row, 1)
                 row += 1
         sec.body_layout.addLayout(grid)
@@ -511,12 +504,11 @@ class MainWindow(QMainWindow):
             self.pipeline.set_timing(self.settings.timing)
 
     @staticmethod
-    def _reset_button(tooltip: str, slot) -> QPushButton:
-        """The same "Reset to defaults" button at the bottom of every Options section."""
+    def _reset_button(help_text: str, slot) -> QWidget:
+        """The same "Reset to defaults" button (with its "?") at the bottom of every Options section."""
         btn = QPushButton("Reset to defaults")
-        btn.setToolTip(tooltip)
         btn.clicked.connect(slot)
-        return btn
+        return with_help(btn, help_text, stretch=False)
 
     def _reset_translation(self) -> None:
         d = Settings()
@@ -554,7 +546,7 @@ class MainWindow(QMainWindow):
         if st.state in ("no_gpu", "old_driver", "no_ct2"):
             self.cuda_box.setEnabled(False)
             self.cuda_box.setText("Use GPU (CUDA) for offline translation — unavailable")
-            self.cuda_box.setToolTip(st.message)
+            self.cuda_help.set_help(st.message)
 
     def _on_cuda_toggled(self, on: bool) -> None:
         self.settings.use_cuda = on
