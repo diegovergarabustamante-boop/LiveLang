@@ -20,6 +20,8 @@ class Profile:
     """Per-target-window settings (matched by window title)."""
     story_region: Region | None = None
     battle_region: Region | None = None
+    # Regexes for app-specific UI text that should never be translated (searched per OCR line).
+    ignore_patterns: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -43,7 +45,7 @@ class Settings:
         except (OSError, ValueError):
             return cls()
         profiles = {
-            k: Profile(**{f: tuple(v) if v else None for f, v in p.items()})
+            k: Profile(**{f: (v if f == "ignore_patterns" else (tuple(v) if v else None)) for f, v in p.items()})
             for k, p in data.pop("profiles", {}).items()
         }
         known = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}

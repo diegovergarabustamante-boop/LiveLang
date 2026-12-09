@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, Signal
 from .capture import WindowSource
 from .change import StabilityDetector
 from .config import Region
+from .filters import StaticTextFilter, compile_patterns, drop_ignored, drop_noise, is_similar
 from .ocr import OcrEngine, TextBlock, drop_furigana, group_lines, is_translatable, joiner_for
 from .translate import TranslationCache, TranslationError, Translator, normalize, translate_many
 
@@ -57,6 +58,7 @@ class Pipeline(QObject):
         self.mode = "story"
         self.region: Region | None = None
         self.translating = False
+        self.ignore_patterns: list = []  # compiled regexes from the profile (app-specific UI text)
 
         self._source: WindowSource | None = None
         self._snapshot = threading.Event()
@@ -67,6 +69,7 @@ class Pipeline(QObject):
         self._detector = self._make_detector()
         self._last_story_text = ""
         self._recent: dict[str, float] = {}  # normalized text -> last time shown (battle dedupe)
+        self._static = StaticTextFilter()
 
     # ------------------------------------------------------------ control (UI thread)
 
@@ -84,7 +87,11 @@ class Pipeline(QObject):
         self.region = region
         self.reset()
 
+    def set_ignore_patterns(self, patterns: list[str]) -> None:
+        self.ignore_patterns = compile_patterns(patterns)
+
     def reset(self) -> None:
+        self._static.reset()
         self._detector = self._make_detector()
         self._last_story_text = ""
         self._recent.clear()
@@ -156,6 +163,11 @@ class Pipeline(QObject):
         ocr_ms = (time.perf_counter() - t) * 1000
         min_score = 0.5 if (snapshot or self.mode == "story") else 0.65
         lines = drop_furigana([l for l in lines if l.score >= min_score])
+        lines = drop_ignored(lines, self.ignore_patterns)
+        if self.mode == "story" and not snapshot:
+            lines = self._static.filter(lines)  # buttons/labels that never change between reads
+        elif self.mode == "battle" and not snapshot:
+            lines = drop_noise(lines)
         joiner = joiner_for(self.source_lang)
 
         if self.mode == "story" and not snapshot:
@@ -182,10 +194,10 @@ class Pipeline(QObject):
             if snapshot:
                 new = True
             elif self.mode == "story":
-                new = key != self._last_story_text
+                new = not is_similar(key, self._last_story_text)
                 self._last_story_text = key
             else:
-                new = key not in self._recent
+                new = not any(is_similar(key, k) for k in self._recent)
                 self._recent[key] = now
             items.append(
                 DetectedText(next(self._ids), num, (x0 + bx, y0 + by, bw, bh), block.text, color_for(num), new)

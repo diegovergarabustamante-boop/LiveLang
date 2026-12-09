@@ -310,6 +310,8 @@ class MainWindow(QMainWindow):
         self.preview.set_region(region)
         if self.pipeline:
             self.pipeline.set_region(region)
+            patterns = self.settings.profile(self.current.title).ignore_patterns if self.current else []
+            self.pipeline.set_ignore_patterns(patterns)
         self.clear_region_btn.setEnabled(region is not None)
 
     def _start_region_select(self) -> None:
