@@ -1,6 +1,7 @@
 """Live view of the captured window with the capture region and numbered text boxes."""
 from __future__ import annotations
 
+import cv2
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen
@@ -25,6 +26,12 @@ class PreviewWidget(QWidget):
         self._drag_start: QPointF | None = None
         self._drag_now: QPointF | None = None
         self.placeholder = "Pick a window to capture"
+        # How the game frame is scaled into the widget: "fast" (nearest pixel), "balanced" (bilinear)
+        # or "high" (area-averaged downscale with OpenCV: most faithful, no shimmering on fine detail).
+        self.quality = "high"
+        self._frame_seq = 0  # bumps on every new frame, keys the high-quality cache
+        self._hq_key: tuple | None = None
+        self._hq: tuple[np.ndarray, QImage] | None = None
 
     # ------------------------------------------------------------ data
 
@@ -32,6 +39,7 @@ class PreviewWidget(QWidget):
         if self._frozen and not force:
             return
         self._array = frame
+        self._frame_seq += 1
         h, w = frame.shape[:2]
         self._image = QImage(frame.data, w, h, frame.strides[0], QImage.Format.Format_BGR888)
         self.update()
@@ -78,6 +86,28 @@ class PreviewWidget(QWidget):
         self.update()
 
     # ------------------------------------------------------------ geometry
+
+    def set_quality(self, quality: str) -> None:
+        self.quality = quality
+        self._hq_key = self._hq = None
+        self.update()
+
+    def _hq_image(self, rect: QRectF) -> QImage | None:
+        """The frame downscaled to the exact on-screen pixel size with area averaging (cached per frame
+        and size). None when the preview is as big as the frame or bigger: bilinear is better there."""
+        if self._array is None:
+            return None
+        dpr = self.devicePixelRatioF()
+        tw, th = max(1, round(rect.width() * dpr)), max(1, round(rect.height() * dpr))
+        if tw >= self._array.shape[1]:
+            return None
+        key = (self._frame_seq, tw, th)
+        if self._hq_key != key:
+            small = cv2.resize(self._array, (tw, th), interpolation=cv2.INTER_AREA)
+            img = QImage(small.data, tw, th, small.strides[0], QImage.Format.Format_BGR888)
+            img.setDevicePixelRatio(dpr)
+            self._hq, self._hq_key = (small, img), key  # keep `small` alive: the QImage uses its memory
+        return self._hq[1]
 
     def _image_rect(self) -> QRectF:
         if self._image is None:
@@ -147,7 +177,10 @@ class PreviewWidget(QWidget):
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.placeholder)
             return
         img_rect = self._image_rect()
-        p.drawImage(img_rect, self._image)
+        hq = self._hq_image(img_rect) if self.quality == "high" else None
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, self.quality != "fast")
+        p.drawImage(img_rect, hq if hq is not None else self._image)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
 
         if self._region and not self._selecting:
             reg = self._norm_to_widget(self._region)
