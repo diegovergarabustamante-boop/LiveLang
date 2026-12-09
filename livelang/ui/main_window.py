@@ -9,7 +9,9 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QCheckBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -30,6 +32,7 @@ from ..ocr import RapidOcrEngine, benchmark_providers
 from ..pipeline import Pipeline
 from ..translate import LANGUAGES, TranslationCache, build_translator
 from .chat import ChatPanel
+from .collapsible import CollapsibleSection
 from .models_dialog import ModelsDialog
 from .preview import PreviewWidget
 
@@ -159,14 +162,28 @@ class MainWindow(QMainWindow):
         chat_box = QWidget()
         cv = QVBoxLayout(chat_box)
         cv.setContentsMargins(0, 0, 0, 0)
-        header = QHBoxLayout()
+        self.options = CollapsibleSection("OPTIONS")
+        self.reading_order_box = QCheckBox("Number boxes in reading order")
+        self.reading_order_box.setChecked(self.settings.reading_order_numbers)
+        self.reading_order_box.setToolTip(
+            "Numbers the detected texts by position: the topmost text is 1, then the ones on the same "
+            "line from left to right, then the next line down.\nOff: numbers follow detection order, "
+            "which can jump around the screen."
+        )
+        self.reading_order_box.toggled.connect(self._on_reading_order_toggled)
+        self.options.body_layout.addWidget(self.reading_order_box)
+        cv.addWidget(self.options)
+
+        # Centered title; the Clear button shares the same grid cell, pinned to the right.
+        header = QGridLayout()
+        header.setContentsMargins(0, 4, 0, 0)
         title = QLabel("TRANSLATIONS")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("color: #efeff1; font-weight: bold; letter-spacing: 1px; padding: 4px;")
-        header.addWidget(title)
-        header.addStretch(1)
+        header.addWidget(title, 0, 0)
         clear = QToolButton(text="Clear")
         clear.clicked.connect(self.chat.clear)
-        header.addWidget(clear)
+        header.addWidget(clear, 0, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         cv.addLayout(header)
         cv.addWidget(self.chat, 1)
 
@@ -210,6 +227,13 @@ class MainWindow(QMainWindow):
         esc = QAction(self, shortcut=QKeySequence(Qt.Key.Key_Escape), triggered=self._resume_live)
         self.addAction(esc)
         self._set_ready(False)
+
+    def _on_reading_order_toggled(self, on: bool) -> None:
+        self.settings.reading_order_numbers = on
+        self.settings.save()
+        if self.pipeline:
+            self.pipeline.reading_order = on
+            self.pipeline.reset()  # re-read the screen so the new numbering shows up right away
 
     def _set_ready(self, ready: bool) -> None:
         self.start_btn.setEnabled(ready)
@@ -276,6 +300,7 @@ class MainWindow(QMainWindow):
         self.pipeline.translation_ready.connect(self.chat.set_translation)
         self.pipeline.status.connect(lambda s: self.status.showMessage(s, 5000))
         self._on_langs_changed()
+        self.pipeline.reading_order = self.settings.reading_order_numbers
         self.pipeline.set_mode(self._mode())
         self.pipeline.start()
         if self.current:
