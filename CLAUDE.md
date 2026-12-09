@@ -94,7 +94,8 @@ Run: `setup.bat` once, then `run.bat` (or `.venv\Scripts\python -m livelang`).
 | `livelang/change.py` | `StabilityDetector`: fires when region changed then settled; `max_wait_s` for battle |
 | `livelang/ocr.py` | `RapidOcrEngine`, provider benchmark, furigana drop, line grouping, script filter |
 | `livelang/translate.py` | `GoogleFreeTranslator` (gtx, batched), `MyMemoryTranslator`, `FallbackTranslator` (per-backend exponential cooldown; notices go to the chat), `TranslationCache` |
-| `livelang/models.py` | Catalog (`CATALOG` of `ModelSpec`) + downloader + `OfflineTranslator` for optional offline CTranslate2 models (OPUS-MT ja/zh/ko→en ~155 MB Apache-2.0; NLLB-200 600M ~650 MB CC-BY-NC, any pair). Stored in `%APPDATA%\LiveLang\models` |
+| `livelang/models.py` | Catalog (`CATALOG` of `ModelSpec`) + downloader + `OfflineTranslator` for optional offline CTranslate2 models (OPUS-MT ja/zh/ko→en ~155 MB; **Sugoi v4 ja→en 1.1 GB, best for games**; NLLB 600M/1.3B/3.3B CC-BY-NC; MADLAD-400 3B Apache-2.0). `tune_device` benchmarks CPU vs GPU per model. Stored in `%APPDATA%\LiveLang\models` |
+| `livelang/cuda.py` | Detects NVIDIA GPU/driver, checks CTranslate2 CUDA support, one-click install of cuBLAS (pinned `nvidia-cublas-cu12==12.9.2.10`, ~555 MB) into `%APPDATA%\LiveLang\cuda` |
 | `livelang/filters.py` | Generic OCR filters: `StaticTextFilter` (buttons/HUD = same spot, similar text, many reads), profile `ignore_patterns`, single-glyph noise, fuzzy dedupe |
 | `livelang/pipeline.py` | background loop thread → Qt signals; batches translations per frame |
 | `livelang/hotkey.py` | global hotkey via `RegisterHotKey` in its own message-loop thread |
@@ -109,6 +110,9 @@ Test images: `RefImages/` (FGO JP screenshots).
   distinct OCR strings per scene). Hence the `FallbackTranslator` chain. MyMemory works as backup (~5000 chars/day,
   one request per text). The real fix is an offline model: own CTranslate2 backend (`models.py`); `argostranslate` was rejected
   because it pulls `torch` via `stanza` (GBs). Measured on CPU: OPUS-MT ~20 ms/line, NLLB-600M ~130 ms/line.
+  **CUDA (CTranslate2) needs NVIDIA's cuBLAS, not shipped in the wheel**; the newest cuBLAS has no Windows wheel (pin the version). GPU kernels need ~6 warm-up
+  batches: un-warmed GPU looked 5-10× *slower* than CPU. Warmed, RTX 4060 vs CPU per line: OPUS 8 vs 20 ms, Sugoi 10 vs 43-56 ms, MADLAD-3B 149 vs 393 ms.
+  Sugoi v4 on GPU in the real battle video: 0 errors, median 0.2 s translation latency, much better than OPUS (see `tools/bench_models.py`).
   Marian models need an explicit `</s>` on the source tokens or they loop. HF repo `gaudi/opus-mt-en-es-ctranslate2` has no model.bin.
 - Story mode must not hardcode game UI words (SKIP/AUTO/LOG): `StaticTextFilter` learns buttons by behaviour;
   app-specific leftovers go in the profile's `ignore_patterns` (edit settings.json; no UI yet).

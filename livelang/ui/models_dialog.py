@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import models
+from .. import cuda, models
 from ..config import Settings
 from ..models import ModelSpec
 from ..translate import TranslationError
@@ -33,6 +33,9 @@ _INTRO = (
 class _Signals(QObject):
     progress = Signal(str, float)
     finished = Signal(str, str)  # model id, error ("" = ok)
+    tuned = Signal(str, str, object)  # model id, best device, {device: ms/line}
+    cuda_line = Signal(str)
+    cuda_done = Signal(str)  # error ("" = ok)
 
 
 class _Card(QFrame):
@@ -42,7 +45,9 @@ class _Card(QFrame):
         self.setStyleSheet("_Card { background: #1b1b1f; border: 1px solid #2c2c32; border-radius: 8px; }")
         lay = QVBoxLayout(self)
         title = QLabel(f"<b style='font-size:14px'>{spec.name}</b>")
-        meta = QLabel(f"{spec.size_mb} MB · {spec.languages} · {spec.license}")
+        size = f"{spec.size_mb / 1000:.1f} GB" if spec.size_mb >= 1000 else f"{spec.size_mb} MB"
+        ram = f" · needs ~{spec.min_ram_gb} GB free RAM" if spec.min_ram_gb else ""
+        meta = QLabel(f"{size}{ram} · {spec.languages} · {spec.license}")
         meta.setStyleSheet("color: #8a8a8f; font-size: 11px;")
         meta.setWordWrap(True)
         summary = QLabel(spec.summary)
@@ -82,9 +87,18 @@ class _Card(QFrame):
         elif installed:
             self.action.setText("✓ In use" if selected else "Use this model")
             self.action.setEnabled(not selected)
-            self.status.setText("Installed" + (" — selected" if selected else ""))
+            text = "Installed" + (" — selected" if selected else "")
+            dev = self.dialog.settings.offline_device.get(self.spec.id)
+            t = self.dialog.settings.offline_timings.get(self.spec.id)
+            if self.spec.id in self.dialog.tuning:
+                text += " · measuring CPU vs GPU speed…"
+            elif dev and t:
+                text += f" · runs on {'GPU' if dev == 'cuda' else 'CPU'}: " + ", ".join(
+                    f"{'GPU' if d == 'cuda' else 'CPU'} {ms:.0f} ms/line" for d, ms in t.items()
+                )
+            self.status.setText(text)
         else:
-            self.action.setText(f"Download ({self.spec.size_mb} MB)")
+            self.action.setText(f"Download ({self.spec.size_mb / 1000:.1f} GB)" if self.spec.size_mb >= 1000 else f"Download ({self.spec.size_mb} MB)")
             self.action.setEnabled(True)
             self.status.setText("")
 
@@ -110,17 +124,39 @@ class ModelsDialog(QDialog):
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Translation models")
-        self.resize(620, 680)
+        self.resize(640, 740)
         self.settings = settings
         self.downloads: dict[str, threading.Event] = {}
+        self.tuning: set[str] = set()
+        self._cuda_cancel: threading.Event | None = None
         self._sig = _Signals()
         self._sig.progress.connect(self._on_progress)
         self._sig.finished.connect(self._on_finished)
+        self._sig.tuned.connect(self._on_tuned)
+        self._sig.cuda_line.connect(lambda l: self.gpu_detail.setText(l[:110]))
+        self._sig.cuda_done.connect(self._on_cuda_done)
 
         outer = QVBoxLayout(self)
         intro = QLabel(_INTRO)
         intro.setWordWrap(True)
         outer.addWidget(intro)
+        self.gpu_box = QFrame()
+        self.gpu_box.setObjectName("gpuBox")
+        self.gpu_box.setStyleSheet("#gpuBox { background: #1b1b1f; border: 1px solid #2c2c32; border-radius: 8px; }")
+        gl = QHBoxLayout(self.gpu_box)
+        col_t = QVBoxLayout()
+        self.gpu_title = QLabel()
+        self.gpu_title.setWordWrap(True)
+        self.gpu_detail = QLabel()
+        self.gpu_detail.setStyleSheet("color: #8a8a8f; font-size: 11px;")
+        self.gpu_detail.setWordWrap(True)
+        col_t.addWidget(self.gpu_title)
+        col_t.addWidget(self.gpu_detail)
+        gl.addLayout(col_t, 1)
+        self.gpu_btn = QPushButton()
+        self.gpu_btn.clicked.connect(self._on_gpu_button)
+        gl.addWidget(self.gpu_btn)
+        outer.addWidget(self.gpu_box)
         self.prefer = QCheckBox("Prefer the offline model over online services (faster and unlimited, lower quality)")
         self.prefer.setChecked(settings.prefer_offline)
         self.prefer.toggled.connect(self._on_prefer)
@@ -139,10 +175,81 @@ class ModelsDialog(QDialog):
         self.message = QLabel("")
         self.message.setWordWrap(True)
         outer.addWidget(self.message)
+        self._cuda = cuda.status()
+        self._refresh_gpu_box()
+        for c in self.cards:  # models installed earlier but never measured
+            if models.is_installed(c.spec) and c.spec.id not in self.settings.offline_device:
+                self.start_tune(c.spec)
 
     def refresh_all(self) -> None:
         for c in self.cards:
             c.refresh()
+
+    # ------------------------------------------------------------ GPU (CUDA)
+
+    def _refresh_gpu_box(self) -> None:
+        st = self._cuda
+        self.gpu_title.setText(f"<b>GPU acceleration:</b> {st.message}")
+        self.gpu_detail.setText(
+            "Offline models can run much faster on an NVIDIA GPU (several times on most models). "
+            "LiveLang measures CPU vs GPU for each model and uses whichever is faster."
+            if st.state in ("needs_libs", "ready")
+            else ""
+        )
+        installing = self._cuda_cancel is not None
+        self.gpu_btn.setVisible(st.can_install or installing)
+        self.gpu_btn.setText("Cancel" if installing else f"Install CUDA libraries (~{cuda.DOWNLOAD_MB} MB)")
+
+    def _on_gpu_button(self) -> None:
+        if self._cuda_cancel is not None:
+            self._cuda_cancel.set()
+            return
+        cancel = self._cuda_cancel = threading.Event()
+        self.gpu_title.setText("<b>GPU acceleration:</b> downloading NVIDIA CUDA libraries…")
+        self._refresh_gpu_box()
+
+        def run() -> None:
+            err = ""
+            try:
+                cuda.install(self._sig.cuda_line.emit, cancel)
+            except RuntimeError as ex:
+                err = str(ex)
+            self._sig.cuda_done.emit(err)
+
+        threading.Thread(target=run, daemon=True, name="cuda-install").start()
+
+    def _on_cuda_done(self, error: str) -> None:
+        self._cuda_cancel = None
+        self._cuda = cuda.status()
+        self._refresh_gpu_box()
+        if error:
+            self.message.setText(f"<span style='color:#ff6b6b'>{error}</span>")
+        elif self._cuda.ready:
+            for c in self.cards:  # re-measure every installed model now that the GPU is usable
+                if models.is_installed(c.spec):
+                    self.start_tune(c.spec)
+
+    def start_tune(self, spec: ModelSpec) -> None:
+        if spec.id in self.tuning:
+            return
+        self.tuning.add(spec.id)
+
+        def run() -> None:
+            try:
+                best, timings = models.tune_device(spec)
+            except Exception:
+                best, timings = "cpu", {}
+            self._sig.tuned.emit(spec.id, best, timings)
+
+        threading.Thread(target=run, daemon=True, name=f"tune-{spec.id}").start()
+        self.refresh_all()
+
+    def _on_tuned(self, model_id: str, device: str, timings: dict) -> None:
+        self.tuning.discard(model_id)
+        self.settings.offline_device[model_id] = device
+        self.settings.offline_timings[model_id] = timings
+        self.settings.save()
+        self.refresh_all()
 
     def _on_prefer(self, on: bool) -> None:
         self.settings.prefer_offline = on
@@ -174,12 +281,18 @@ class ModelsDialog(QDialog):
         self.downloads.pop(model_id, None)
         if error:
             self.message.setText(f"<span style='color:#ff6b6b'>{error}</span>")
-        elif not self.settings.offline_model:  # first model installed: select it automatically
-            self.settings.offline_model = model_id
-            self.settings.save()
+        else:
+            if not self.settings.offline_model:  # first model installed: select it automatically
+                self.settings.offline_model = model_id
+                self.settings.save()
+            spec = models.spec_by_id(model_id)
+            if spec:
+                self.start_tune(spec)
         self.refresh_all()
 
     def reject(self) -> None:
         for ev in self.downloads.values():
             ev.set()
+        if self._cuda_cancel is not None:
+            self._cuda_cancel.set()
         super().reject()

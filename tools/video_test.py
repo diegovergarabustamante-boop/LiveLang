@@ -69,6 +69,8 @@ def main():
     ap.add_argument("--mode", default="battle")
     ap.add_argument("--out", default="out_video")
     ap.add_argument("--provider", default="DmlExecutionProvider")
+    ap.add_argument("--device", default="cpu", help="cpu|cuda for the offline model")
+    ap.add_argument("--offline", default="", help="offline model id to use first (e.g. opus-ja-en)")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -78,7 +80,7 @@ def main():
         engine = RapidOcrEngine(args.provider)
     except Exception:
         engine = RapidOcrEngine()
-    pipe = Pipeline(engine, build_translator(lambda m: print("NOTICE", m, flush=True)), TranslationCache(out / "cache.json"))
+    pipe = Pipeline(engine, build_translator(lambda m: print("NOTICE", m, flush=True), lambda: args.offline, lambda: bool(args.offline), lambda _id: args.device), TranslationCache(out / "cache.json"))
     pipe.mode = args.mode
     pipe.translating = True
     src = VideoSource(args.video, secs(args.start), secs(args.end))
