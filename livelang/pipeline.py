@@ -39,6 +39,7 @@ class DetectedText:
     text: str
     color: str
     new: bool = True  # False = already shown recently, box only, no new chat message
+    batch: int = 0  # chat batch id, shared by every text read in the same frame (0 = nothing reached the chat)
 
 
 class Pipeline(QObject):
@@ -67,6 +68,7 @@ class Pipeline(QObject):
         self._thread: threading.Thread | None = None
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="translate")
         self._ids = itertools.count(1)
+        self._batches = itertools.count(1)  # one id per frame that adds something to the chat
         self._detector = self._make_detector()
         self._last_story_text = ""
         self._recent: dict[str, float] = {}  # normalized text -> last time shown (battle dedupe)
@@ -205,6 +207,11 @@ class Pipeline(QObject):
             items.append(
                 DetectedText(next(self._ids), num, (x0 + bx, y0 + by, bw, bh), block.text, color_for(num), new)
             )
+
+        if snapshot or any(it.new for it in items):
+            batch = next(self._batches)
+            for it in items:
+                it.batch = batch
 
         self.boxes_ready.emit(items, frame if snapshot else None)
         src, dst = self.source_lang, self.target_lang
