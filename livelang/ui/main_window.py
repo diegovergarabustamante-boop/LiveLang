@@ -283,7 +283,10 @@ class MainWindow(QMainWindow):
         self._bridge.ocr_ready.emit(engine, msg, level)
 
     def _on_ocr_ready(self, engine, msg: str, level: str) -> None:
-        self.chat.add_system(msg, level)
+        # The status bar always shows the GPU state; the chat only repeats it when there is something
+        # to explain (fallback to CPU, benchmark result), so the happy path isn't announced twice.
+        if level != "ok":
+            self.chat.add_system(msg, level)
         self.gpu_label.setText(msg.split(" — ")[0] if " — " in msg else msg[:60])
         self.gpu_label.setToolTip(msg)
         if engine is None:
