@@ -7,7 +7,6 @@ import threading
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -613,6 +612,7 @@ class MainWindow(QMainWindow):
     def _open_window(self, win: WindowInfo) -> None:
         self.current = win
         self.settings.last_window_title = win.title
+        self.settings.save()
         self.preview.unfreeze()
         self.resume_btn.hide()
         self._load_region()
@@ -632,6 +632,7 @@ class MainWindow(QMainWindow):
 
     def _on_mode_changed(self) -> None:
         self.settings.mode = self._mode()
+        self.settings.save()
         if self.pipeline:
             self.pipeline.set_mode(self._mode())
         self._load_region()
@@ -671,6 +672,7 @@ class MainWindow(QMainWindow):
     def _on_langs_changed(self) -> None:
         self.settings.source_lang = self.src_combo.currentData()
         self.settings.target_lang = self.dst_combo.currentData()
+        self.settings.save()
         if self.pipeline:
             self.pipeline.source_lang = self.settings.source_lang
             self.pipeline.target_lang = self.settings.target_lang
@@ -803,12 +805,13 @@ class MainWindow(QMainWindow):
             return
         self.status.showMessage("Installing update…")
         updater.launch_installer(path)
-        QApplication.quit()  # closeEvent saves settings/cache; the installer then replaces the files and relaunches
+        self.close()  # runs closeEvent (saves settings + cache); QApplication.quit() would skip it
 
     def closeEvent(self, e) -> None:
+        # Save first: if stopping the capture/OCR threads fails or hangs, the user's choices are already on disk.
+        self.settings.save()
+        self.cache.save()
         self.hotkey.close()
         if self.pipeline:
             self.pipeline.stop()
-        self.cache.save()
-        self.settings.save()
         super().closeEvent(e)
