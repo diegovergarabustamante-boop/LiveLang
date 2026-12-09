@@ -2,16 +2,18 @@
 
 CTranslate2 (offline translation models) can only use NVIDIA GPUs, through CUDA. The pip wheel
 ships the CTranslate2 side but not NVIDIA's cuBLAS, which we download into
-%APPDATA%/LiveLang/cuda (~550 MB) so the app's venv and the system stay untouched.
+%APPDATA%/LiveLang/cuda (~550 MB) so the app install and the system stay untouched.
 Whether the GPU is actually faster depends on the model, so `models.tune_device` benchmarks it.
 """
 from __future__ import annotations
 
 import glob
+import json
 import os
 import subprocess
-import sys
 import threading
+import urllib.request
+import zipfile
 from dataclasses import dataclass
 from typing import Callable
 
@@ -102,21 +104,48 @@ def status() -> CudaStatus:
 
 
 def install(on_line: Callable[[str], None], cancel: threading.Event) -> None:
-    """Blocking: pip-install the CUDA libraries into LIBS_DIR. Raises RuntimeError on failure."""
+    """Blocking: download the CUDA libraries into LIBS_DIR. Raises RuntimeError on failure.
+
+    Wheels are plain zip files, so we fetch them straight from PyPI instead of running pip
+    (a packaged app has no Python/pip to run).
+    """
     LIBS_DIR.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-m", "pip", "install", "--target", str(LIBS_DIR), "--no-deps",
-           "--progress-bar", "off", "--upgrade", *PACKAGES]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    tail: list[str] = []
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        line = line.strip()
-        if line:
-            tail = (tail + [line])[-5:]
-            on_line(line)
-        if cancel.is_set():
-            proc.kill()
-            raise RuntimeError("Installation cancelled")
-    if proc.wait() != 0 or not _libs_present():
-        raise RuntimeError("CUDA libraries could not be installed: " + " | ".join(tail[-2:]))
+    try:
+        for spec in PACKAGES:
+            _install_wheel(spec, on_line, cancel)
+    except RuntimeError:
+        raise
+    except Exception as e:  # network, zip, disk...
+        raise RuntimeError(f"CUDA libraries could not be installed: {e}") from e
+    if not _libs_present():
+        raise RuntimeError("CUDA libraries could not be installed: cublas64_12.dll missing after extraction")
+
+
+def _install_wheel(spec: str, on_line: Callable[[str], None], cancel: threading.Event) -> None:
+    name, _, version = spec.partition("==")
+    on_line(f"Looking up {name} {version} on PyPI...")
+    with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=30) as r:
+        files = json.load(r)["urls"]
+    wheel = next((f for f in files if f["packagetype"] == "bdist_wheel" and "win_amd64" in f["filename"]), None)
+    if wheel is None:
+        raise RuntimeError(f"No Windows wheel for {spec}")
+    tmp = LIBS_DIR / wheel["filename"]
+    total = int(wheel.get("size") or 0)
+    done = 0
+    last_pct = -1
+    try:
+        with urllib.request.urlopen(wheel["url"], timeout=30) as r, open(tmp, "wb") as out:
+            while chunk := r.read(1 << 20):
+                if cancel.is_set():
+                    raise RuntimeError("Installation cancelled")
+                out.write(chunk)
+                done += len(chunk)
+                pct = done * 100 // total if total else 0
+                if pct != last_pct and pct % 5 == 0:
+                    last_pct = pct
+                    on_line(f"Downloading {wheel['filename']}: {done >> 20} / {total >> 20} MB")
+        on_line("Extracting...")
+        with zipfile.ZipFile(tmp) as z:
+            z.extractall(LIBS_DIR)
+    finally:
+        tmp.unlink(missing_ok=True)

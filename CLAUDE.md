@@ -126,6 +126,11 @@ Run: `setup.bat` once, then `run.bat` (or `.venv\Scripts\python -m livelang`).
 | `livelang/ui/` | `main_window`, `preview` (frame + region + numbered boxes, region drag), `chat`, `models_dialog` (download/select offline models with pros/cons) |
 | `tools/` | `video_test.py` (plays a video in real time through the real Pipeline; `--mode story|battle --offline ID --device cpu|cuda`), `probe_lines.py` (raw OCR lines of video frames), `bench_models.py` (download + quality/speed of offline models), `try_image.py` (OCR on files), `fake_game.py` (window cycling images), `smoke_test.py` (drives the real UI, saves screenshots), `probe_ocr.py` |
 
+**Installer:** `build.bat` → PyInstaller (`packaging/livelang.spec`, onedir) → Inno Setup (`packaging/installer.iss`) → `dist\LiveLang-Setup.exe` (~155 MB,
+per-user install, bundles its own Python — end users need nothing). Needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
+`LiveLang.exe --selftest out.txt [image]` checks OCR/imports without the UI. CUDA libs are fetched straight from PyPI (no pip in a frozen app).
+Unsigned → SmartScreen warning. Not yet tested: running the installer itself, or on a clean PC.
+
 Settings/cache: `%APPDATA%\LiveLang\settings.json`, `translation_cache.json`.
 Offline models: `%APPDATA%\LiveLang\models\<id>`; CUDA libs: `%APPDATA%\LiveLang\cuda`.
 Test material: `RefImages/` (FGO JP screenshots; the gameplay `.mp4` is git-ignored).
