@@ -68,6 +68,10 @@ class Pipeline(QObject):
         self._running = False
         self._thread: threading.Thread | None = None
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="translate")
+        # OCR runs on its own thread so the capture loop keeps feeding the preview while a read is in progress.
+        self._ocr_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")
+        self._busy = False  # an OCR read is in progress (set/cleared only around _run_process)
+        self.preview_fps = 15  # max preview frames per second sent to the UI
         self._ids = itertools.count(1)
         self._batches = itertools.count(1)  # one id per frame that adds something to the chat
         self._detector = self._make_detector()
@@ -115,6 +119,7 @@ class Pipeline(QObject):
         if self._thread:
             self._thread.join(timeout=3)
         self.set_source(None)
+        self._ocr_worker.shutdown(wait=False, cancel_futures=True)
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     # ------------------------------------------------------------ worker thread
@@ -143,10 +148,13 @@ class Pipeline(QObject):
         return x, y, max(1, min(fw - x, int(rw * fw))), max(1, min(fh - y, int(rh * fh)))
 
     def _loop(self) -> None:
+        next_preview = 0.0  # deadline for the next preview frame (anchored, so the average rate is exact)
         last_preview = 0.0
+        last_shown = None  # capture time of the frame last sent to the preview
+        last_detect = 0.0
         while self._running:
             source = self._source
-            frame = source.latest()[0] if source else None
+            frame, frame_time = source.latest() if source else (None, 0.0)
             if frame is None:
                 if source is not None and source.closed:
                     self.status.emit("The captured window was closed." if not source.error else f"Capture error: {source.error}")
@@ -154,21 +162,45 @@ class Pipeline(QObject):
                 time.sleep(0.05)
                 continue
             now = time.monotonic()
-            if now - last_preview >= 0.066:
+            # New frames go out at up to preview_fps; an unchanged frame is re-sent twice a second at most
+            # (e.g. so the live view comes back after "Resume live view" on a static screen).
+            interval = 1.0 / max(1, self.preview_fps)
+            if now >= next_preview and (frame_time != last_shown or now - last_preview >= 0.5):
                 self.frame_ready.emit(frame)
-                last_preview = now
-            try:
-                if self._snapshot.is_set():
-                    self._snapshot.clear()
-                    self._process(frame, (0, 0, frame.shape[1], frame.shape[0]), snapshot=True)
-                elif self.translating:
-                    x, y, w, h = self._region_rect(frame)
-                    if self._detector.update(frame[y : y + h, x : x + w], now):
-                        self._process(frame, (x, y, w, h), snapshot=False)
-            except Exception as ex:
-                log.exception("Processing failed")
-                self.status.emit(f"Processing error: {ex}")
-            time.sleep(0.03)
+                last_shown, last_preview = frame_time, now
+                next_preview = max(next_preview + interval, now - interval)  # catch up a little, never burst
+            # Change detection keeps its own ~30 Hz pace, independent of the preview rate, and waits
+            # while a read is in progress (same behaviour as when OCR blocked this loop).
+            if not self._busy and now - last_detect >= 0.03:
+                last_detect = now
+                try:
+                    if self._snapshot.is_set():
+                        self._snapshot.clear()
+                        self._submit(frame, (0, 0, frame.shape[1], frame.shape[0]), snapshot=True)
+                    elif self.translating:
+                        x, y, w, h = self._region_rect(frame)
+                        if self._detector.update(frame[y : y + h, x : x + w], now):
+                            self._submit(frame, (x, y, w, h), snapshot=False)
+                except Exception as ex:
+                    log.exception("Change detection failed")
+                    self.status.emit(f"Processing error: {ex}")
+            time.sleep(min(0.01, interval / 4))  # cheap when idle: a lock and two comparisons
+
+    def _submit(self, frame: np.ndarray, rect: tuple[int, int, int, int], snapshot: bool) -> None:
+        self._busy = True
+        try:
+            self._ocr_worker.submit(self._run_process, frame, rect, snapshot)
+        except RuntimeError:  # worker already shut down (pipeline stopping)
+            self._busy = False
+
+    def _run_process(self, frame: np.ndarray, rect: tuple[int, int, int, int], snapshot: bool) -> None:
+        try:
+            self._process(frame, rect, snapshot)
+        except Exception as ex:
+            log.exception("Processing failed")
+            self.status.emit(f"Processing error: {ex}")
+        finally:
+            self._busy = False
 
     def _process(self, frame: np.ndarray, rect: tuple[int, int, int, int], snapshot: bool) -> None:
         x0, y0, w, h = rect
