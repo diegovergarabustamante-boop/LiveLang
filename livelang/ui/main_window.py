@@ -9,8 +9,9 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
-    QComboBox,
     QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QStatusBar,
     QToolButton,
@@ -27,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__, cuda, gpu, updater
 from ..capture import WindowInfo, WindowSource, list_windows
-from ..config import CACHE_PATH, Settings
+from ..config import CACHE_PATH, DetectionTiming, Settings
 from ..hotkey import GlobalHotkey
 from ..ocr import RapidOcrEngine, benchmark_providers
 from ..pipeline import Pipeline
@@ -232,6 +234,7 @@ class MainWindow(QMainWindow):
         )
         self.cuda_box.toggled.connect(self._on_cuda_toggled)
         self.options.body_layout.addWidget(self.cuda_box)
+        self.options.body_layout.addWidget(self._build_timing_section())
         cv.addWidget(self.options)
 
         # Centered title; the Clear button shares the same grid cell, pinned to the right.
@@ -289,6 +292,89 @@ class MainWindow(QMainWindow):
         esc = QAction(self, shortcut=QKeySequence(Qt.Key.Key_Escape), triggered=self._resume_live)
         self.addAction(esc)
         self._set_ready(False)
+
+    # (field, label, suffix, tooltip) per mode; the defaults quoted in the tooltips are DetectionTiming's
+    _TIMING_ROWS = {
+        "Story": [
+            ("story_settle_ms", "Wait before translating", " ms",
+             "How long the dialogue must stay unchanged before it is read.\n"
+             "Lower = faster, but half-typed sentences may get translated (text appears letter by letter and "
+             "pauses at punctuation).\nHigher = waits for the whole sentence. Default: 550 ms."),
+            ("story_threshold_pct", "Sensitivity", " %",
+             "How much of the image must change to count as \"something changed\" (percent of pixels, compared "
+             "on a small grayscale copy).\nLower = reacts to tiny changes (more reads, can be triggered by "
+             "animated backgrounds). Higher = ignores small changes. Default: 0.4 %."),
+        ],
+        "Battle": [
+            ("battle_settle_ms", "Wait before translating", " ms",
+             "How long the screen must stay still before a full-screen read.\n"
+             "Lower = reacts faster but may read mid-animation. Higher = waits for the screen to calm down. "
+             "Default: 150 ms."),
+            ("battle_threshold_pct", "Sensitivity", " %",
+             "How much of the screen must change to count as \"something changed\".\n"
+             "Lower = more reads (heavier, more translations). Higher = ignores small movements. Default: 1 %."),
+            ("battle_max_wait_ms", "Force a read every", " ms",
+             "Battle scenes rarely stand still, so a read is forced at least this often while the screen keeps "
+             "changing.\nLower = more frequent updates but more work for your PC. Higher = fewer, calmer updates. "
+             "Default: 1000 ms."),
+        ],
+    }
+
+    def _build_timing_section(self) -> CollapsibleSection:
+        """Detection timing: collapsed by default, one spin box per value, with a reset to the defaults."""
+        sec = CollapsibleSection("DETECTION TIMING", expanded=False)
+        sec.header.setToolTip("When LiveLang reads the screen (click to expand)")
+        self.timing_boxes: dict[str, QSpinBox | QDoubleSpinBox] = {}
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(0, 1)
+        row = 0
+        for mode, fields in self._TIMING_ROWS.items():
+            head = QLabel(mode)
+            head.setStyleSheet("color: #bf94ff; font-weight: bold; padding-top: 2px;")
+            grid.addWidget(head, row, 0, 1, 2)
+            row += 1
+            for name, label, suffix, tip in fields:
+                value = getattr(self.settings.timing, name)
+                lo, hi = DetectionTiming.LIMITS[name]
+                if isinstance(value, float):
+                    box = QDoubleSpinBox()
+                    box.setDecimals(2)
+                    box.setSingleStep(0.1)
+                else:
+                    box = QSpinBox()
+                    box.setSingleStep(50)
+                box.setRange(lo, hi)
+                box.setSuffix(suffix)
+                box.setValue(value)
+                box.setKeyboardTracking(False)  # apply on Enter/focus-out/arrows, not on every typed digit
+                box.setMinimumWidth(96)
+                lbl = QLabel(label)
+                for w in (lbl, box):
+                    w.setToolTip(tip)
+                box.valueChanged.connect(lambda _v, n=name: self._on_timing_changed(n))
+                self.timing_boxes[name] = box
+                grid.addWidget(lbl, row, 0)
+                grid.addWidget(box, row, 1)
+                row += 1
+        sec.body_layout.addLayout(grid)
+        reset = QPushButton("Reset to defaults")
+        reset.setToolTip("Restore the original timing values (the ones LiveLang was tuned with).")
+        reset.clicked.connect(self._reset_timing)
+        sec.body_layout.addWidget(reset)
+        return sec
+
+    def _on_timing_changed(self, name: str) -> None:
+        setattr(self.settings.timing, name, self.timing_boxes[name].value())
+        self.settings.save()
+        if self.pipeline:
+            self.pipeline.set_timing(self.settings.timing)
+
+    def _reset_timing(self) -> None:
+        defaults = DetectionTiming()
+        for name, box in self.timing_boxes.items():
+            box.setValue(getattr(defaults, name))  # each change saves and re-applies through _on_timing_changed
 
     def _offline_device(self, model_id: str) -> str:
         """Device for an offline model: the benchmark's pick, unless the user turned the GPU off."""
@@ -383,6 +469,7 @@ class MainWindow(QMainWindow):
         self.pipeline.status.connect(lambda s: self.status.showMessage(s, 5000))
         self._on_langs_changed()
         self.pipeline.reading_order = self.settings.reading_order_numbers
+        self.pipeline.timing = self.settings.timing
         self.pipeline.set_mode(self._mode())
         self.pipeline.start()
         if self.current:
