@@ -205,7 +205,7 @@ class MainWindow(QMainWindow):
             return g
 
         # CAPTURE: what to read
-        capture = CollapsibleSection("CAPTURE")
+        capture = CollapsibleSection("CAPTURE", sub=True)
         grid = labelled_grid()
         grid.addWidget(QLabel("Window", toolTip=self.window_combo.toolTip()), 0, 0)
         row = QHBoxLayout()
@@ -221,7 +221,7 @@ class MainWindow(QMainWindow):
         self.options.body_layout.addWidget(capture)
 
         # TRANSLATION: languages and engines
-        translation = CollapsibleSection("TRANSLATION")
+        translation = CollapsibleSection("TRANSLATION", sub=True)
         grid = labelled_grid()
         grid.addWidget(QLabel("Languages", toolTip="Source language → language to translate into"), 0, 0)
         row = QHBoxLayout()
@@ -334,7 +334,7 @@ class MainWindow(QMainWindow):
 
     def _build_preview_section(self) -> CollapsibleSection:
         """How the live view of the game looks: frame rate and scaling quality."""
-        sec = CollapsibleSection("PREVIEW")
+        sec = CollapsibleSection("PREVIEW", sub=True)
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(6)
@@ -452,7 +452,7 @@ class MainWindow(QMainWindow):
 
     def _build_timing_section(self) -> CollapsibleSection:
         """Detection timing: open by default (the user can fold it), one spin box per value, with a reset."""
-        sec = CollapsibleSection("DETECTION TIMING")
+        sec = CollapsibleSection("DETECTION TIMING", sub=True)
         self.timing_boxes: dict[str, QSpinBox | QDoubleSpinBox] = {}
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)

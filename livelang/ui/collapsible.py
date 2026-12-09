@@ -11,9 +11,12 @@ class CollapsibleSection(QWidget):
     """Clickable centered header (with a ▾/▸ chevron) above a body that expands/collapses.
 
     Starts expanded unless `expanded=False`. `body_layout` is where callers add their widgets.
+    `sub=True` makes it a child of another section: smaller left-aligned header and an indented body with a
+    guide line on its left, so it reads as part of the parent instead of a separate top-level block.
     """
 
-    def __init__(self, title: str, parent: QWidget | None = None, duration_ms: int = 180, expanded: bool = True):
+    def __init__(self, title: str, parent: QWidget | None = None, duration_ms: int = 180, expanded: bool = True,
+                 sub: bool = False):
         super().__init__(parent)
         self._title = title
         self._expanded = expanded
@@ -23,17 +26,31 @@ class CollapsibleSection(QWidget):
         self.header.setChecked(expanded)
         self.header.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.header.setStyleSheet(
-            "QToolButton { color: #efeff1; font-weight: bold; letter-spacing: 1px; padding: 4px; border: none;"
-            " border-radius: 4px; background: transparent; }"
-            "QToolButton:hover { background: #26262c; }"
-        )
+        if sub:
+            self.header.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            self.header.setStyleSheet(
+                "QToolButton { color: #adadb8; font-weight: 600; letter-spacing: 1px; font-size: 8pt;"
+                " padding: 3px 6px 3px 2px; border: none; border-radius: 4px; background: transparent; }"
+                "QToolButton:hover { color: #efeff1; background: #26262c; }"
+            )
+        else:
+            self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            self.header.setStyleSheet(
+                "QToolButton { color: #efeff1; font-weight: bold; letter-spacing: 1px; padding: 4px; border: none;"
+                " border-radius: 4px; background: transparent; }"
+                "QToolButton:hover { background: #26262c; }"
+            )
         self.header.toggled.connect(self.set_expanded)
 
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
-        self.body_layout.setContentsMargins(8, 2, 8, 6)
+        if sub:
+            self.body.setObjectName("subSectionBody")
+            self.body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+            self.body.setStyleSheet("#subSectionBody { border-left: 2px solid #3a3a44; margin-left: 5px; }")
+            self.body_layout.setContentsMargins(12, 2, 0, 8)
+        else:
+            self.body_layout.setContentsMargins(8, 2, 8, 6)
         self.body_layout.setSpacing(4)
 
         if not expanded:
@@ -46,7 +63,10 @@ class CollapsibleSection(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(self.header)
+        if sub:
+            lay.addWidget(self.header, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            lay.addWidget(self.header)
         lay.addWidget(self.body)
         self._refresh_header()
 
