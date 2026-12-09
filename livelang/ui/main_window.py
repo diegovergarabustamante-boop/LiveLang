@@ -238,7 +238,8 @@ class MainWindow(QMainWindow):
             return
         self.settings.save()
         self.pipeline = Pipeline(engine, build_translator(
-            self._bridge.notice.emit, lambda: self.settings.offline_model, lambda: self.settings.prefer_offline
+            self._bridge.notice.emit, lambda: self.settings.offline_model, lambda: self.settings.prefer_offline,
+            lambda mid: self.settings.offline_device.get(mid, "cpu"),
         ), self.cache)
         self.pipeline.frame_ready.connect(self.preview.set_frame)
         self.pipeline.boxes_ready.connect(self._on_boxes)

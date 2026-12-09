@@ -31,6 +31,8 @@ class Settings:
     mode: str = "story"  # story | battle
     snapshot_hotkey: str = "F9"
     offline_model: str = ""  # id of the installed offline translation model to use ("" = none)
+    offline_device: dict[str, str] = field(default_factory=dict)  # model id -> "cpu" | "cuda" (benchmark result)
+    offline_timings: dict[str, dict[str, float]] = field(default_factory=dict)  # model id -> {device: ms/line}
     prefer_offline: bool = False  # try the offline model before the online services
     last_window_title: str = ""
     ocr_provider: str = ""  # cached benchmark winner, "" = not decided yet

@@ -24,6 +24,11 @@ NLLB_CODES = {
     "ko": "kor_Hang", "fr": "fra_Latn", "de": "deu_Latn", "pt": "por_Latn", "ru": "rus_Cyrl",
 }
 
+MADLAD_CODES = {
+    "ja": "ja", "en": "en", "es": "es", "zh-CN": "zh", "zh-TW": "zh_Hant",
+    "ko": "ko", "fr": "fr", "de": "de", "pt": "pt", "ru": "ru",
+}
+
 
 @dataclass(frozen=True)
 class ModelSpec:
@@ -38,11 +43,13 @@ class ModelSpec:
     summary: str  # what it is for
     pros: tuple[str, ...] = field(default_factory=tuple)
     cons: tuple[str, ...] = field(default_factory=tuple)
+    extra: tuple[tuple[str, str], ...] = ()  # (repo, file) pairs fetched from other repos
+    min_ram_gb: int = 0  # shown as a warning for heavy models
 
     def supports(self, src: str, dst: str) -> bool:
         if self.pairs is not None:
             return (src, dst) in self.pairs
-        return src in NLLB_CODES and dst in NLLB_CODES and src != dst
+        return src in NLLB_CODES and dst in NLLB_CODES and src != dst  # same set for MADLAD
 
     @property
     def languages(self) -> str:
@@ -107,6 +114,69 @@ CATALOG: tuple[ModelSpec, ...] = (
         pros=("Many languages in one download", "Direct Japanese → Spanish", "Works offline"),
         cons=("~4× bigger and ~6× slower than OPUS-MT on CPU (~130 ms per line measured; fine for dialogue, heavy for busy battle screens)", "Non-commercial license", "Still literal with game jargon"),
     ),
+    ModelSpec(
+        id="sugoi-v4-ja-en",
+        name="Sugoi v4 Japanese → English",
+        family="sugoi",
+        repo="entai2965/sugoi-v4-ja-en-ctranslate2",
+        files=(
+            "model.bin", "config.json", "source_vocabulary.json", "target_vocabulary.json",
+            "spm/spm.ja.nopretok.model", "spm/spm.en.nopretok.model",
+        ),
+        size_mb=1110,
+        pairs=(("ja", "en"),),
+        license="Custom NTT license (not open source; check its terms before any commercial use)",
+        summary="Community model trained for Japanese games, visual novels and manga. The best Japanese → "
+        "English quality you can run offline here; a big step up from OPUS-MT on dialogue.",
+        pros=("Built for game/VN dialogue and slang", "Noticeably more natural than OPUS-MT", "Reasonable size (~1.1 GB)"),
+        cons=("Only Japanese → English", "Slower than OPUS-MT on CPU", "Restrictive custom license"),
+        min_ram_gb=4,
+    ),
+    ModelSpec(
+        id="nllb-1.3b",
+        name="NLLB-200 (distilled 1.3B)",
+        family="nllb",
+        repo="JustFrederik/nllb-200-distilled-1.3B-ct2-int8",
+        files=("model.bin", "config.json", "shared_vocabulary.txt", "sentencepiece.bpe.model"),
+        size_mb=1400,
+        pairs=None,
+        license="CC-BY-NC-4.0 (NON-commercial use only)",
+        summary="The bigger sibling of NLLB 600M: same languages, better accuracy. Choose it for "
+        "Japanese → Spanish (or other non-English targets) when quality matters more than speed.",
+        pros=("Better than NLLB 600M, direct between many languages", "Works offline"),
+        cons=("~2× slower than NLLB 600M", "Non-commercial license", "Too slow for busy battle screens on CPU"),
+        min_ram_gb=4,
+    ),
+    ModelSpec(
+        id="madlad-3b",
+        name="MADLAD-400 3B",
+        family="madlad",
+        repo="Nextcloud-AI/madlad400-3b-mt-ct2-int8",
+        files=("model.bin", "config.json", "shared_vocabulary.json", "spiece.model"),
+        size_mb=2950,
+        pairs=None,
+        license="Apache-2.0 (free for any use)",
+        summary="Google's large multilingual model (400+ languages). Often the most fluent offline option "
+        "for non-English targets, with a free license.",
+        pros=("High quality, direct between many languages", "Free license (Apache-2.0)", "Works offline"),
+        cons=("~3 GB download and RAM", "Slow on CPU: use it for dialogue/snapshots, not constant battle OCR"),
+        min_ram_gb=8,
+    ),
+    ModelSpec(
+        id="nllb-3.3b",
+        name="NLLB-200 (3.3B)",
+        family="nllb",
+        repo="OpenNMT/nllb-200-3.3B-ct2-int8",
+        files=("model.bin", "config.json", "shared_vocabulary.json"),
+        extra=(("JustFrederik/nllb-200-distilled-600M-ct2-int8", "sentencepiece.bpe.model"),),
+        size_mb=3360,
+        pairs=None,
+        license="CC-BY-NC-4.0 (NON-commercial use only)",
+        summary="The largest NLLB. Highest accuracy of the NLLB family, only worth it on a strong PC.",
+        pros=("Best NLLB quality", "Works offline"),
+        cons=("~3.4 GB download, needs ~8 GB RAM", "Several seconds per line on CPU", "Non-commercial license"),
+        min_ram_gb=8,
+    ),
 )
 
 
@@ -134,8 +204,10 @@ def download(spec: ModelSpec, progress: Callable[[float], None], cancel: threadi
     total = spec.size_mb * 1_000_000
     done = 0
     try:
-        for name in spec.files:
-            url = f"https://huggingface.co/{spec.repo}/resolve/main/{name}"
+        sources = [(spec.repo, n) for n in spec.files] + list(spec.extra)
+        for repo, name in sources:
+            url = f"https://huggingface.co/{repo}/resolve/main/{name}"
+            (target / name).parent.mkdir(parents=True, exist_ok=True)
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "LiveLang"}), timeout=30) as r:
                 with open(target / name, "wb") as f:
                     while chunk := r.read(1 << 20):
@@ -153,15 +225,31 @@ def download(spec: ModelSpec, progress: Callable[[float], None], cancel: threadi
         raise TranslationError(f"Download failed: {ex}") from ex
 
 
+_SAMPLES = {
+    "ja": ["残り2体", "スキル使用", "このイベントをスキップしますか？", "あ、はい。……壁に手をつけて、どうするのですか？",
+           "ヤガ市民……唯一の希望は、あの方が起きないことを祈るだけだ。", "殺戮猟兵め、殺戮猟兵の狗どもめ！",
+           "選定の剣 EX Lv.10 味方単体のArtsカード性能をアップ", "夜とはいえ、賑わいはある。"],
+    "zh-CN": ["剩余2个", "使用技能", "要跳过这个事件吗？", "啊，是的……把手放在墙上，要做什么呢？",
+              "夜晚虽然已经降临，但这里依然热闹。", "我们唯一的希望，就是祈祷那个人不要醒来。", "确定", "取消"],
+    "ko": ["남은 적 2체", "스킬 사용", "이 이벤트를 건너뛰시겠습니까?", "아, 네. ……벽에 손을 대고 뭘 하는 거죠?",
+           "밤인데도 활기가 넘치는군요.", "우리의 유일한 희망은 그분이 깨어나지 않기를 비는 것뿐입니다.", "확인", "취소"],
+}
+
+
+def _device_compute(device: str, spec: ModelSpec) -> str:
+    return "int8_float16" if device == "cuda" else "int8"
+
+
 class OfflineTranslator:
-    """Runs the installed CTranslate2 model chosen in the settings (CPU, int8)."""
+    """Runs the installed CTranslate2 model chosen in the settings, on the CPU or an NVIDIA GPU."""
 
     name = "Offline model"
 
-    def __init__(self, get_model_id: Callable[[], str]):
+    def __init__(self, get_model_id: Callable[[], str], get_device: Callable[[str], str] = lambda _id: "cpu"):
         self._get_model_id = get_model_id
+        self._get_device = get_device  # model id -> "cpu" | "cuda" (chosen by tune_device)
         self._lock = threading.Lock()
-        self._loaded: tuple[str, object, object, object] | None = None  # id, translator, sp_src, sp_tgt
+        self._loaded: tuple[str, str, object, object, object] | None = None  # id, device, translator, sp_src, sp_tgt
 
     def _spec(self, src: str, dst: str) -> ModelSpec:
         spec = spec_by_id(self._get_model_id())
@@ -172,42 +260,86 @@ class OfflineTranslator:
         self.name = spec.name + " (offline)"
         return spec
 
-    def _load(self, spec: ModelSpec):
-        with self._lock:
-            if self._loaded and self._loaded[0] == spec.id:
-                return self._loaded[1:]
-            import ctranslate2
-            import sentencepiece as spm
+    @staticmethod
+    def build(spec: ModelSpec, device: str):
+        """Create (translator, sp_src, sp_tgt). On CUDA the kernels are warmed up first: the first
+        few GPU calls are an order of magnitude slower than steady state."""
+        import ctranslate2
+        import sentencepiece as spm
 
-            d = model_dir(spec)
-            tr = ctranslate2.Translator(str(d), device="cpu", compute_type="int8", inter_threads=1, intra_threads=4)
-            if spec.family == "marian":
-                sp_src, sp_tgt = spm.SentencePieceProcessor(str(d / "source.spm")), spm.SentencePieceProcessor(str(d / "target.spm"))
-            else:
-                sp_src = sp_tgt = spm.SentencePieceProcessor(str(d / "sentencepiece.bpe.model"))
-            self._loaded = (spec.id, tr, sp_src, sp_tgt)
-            return tr, sp_src, sp_tgt
+        if device == "cuda":
+            from . import cuda
+
+            cuda.activate()
+        d = model_dir(spec)
+        tr = ctranslate2.Translator(
+            str(d), device=device, compute_type=_device_compute(device, spec), inter_threads=1, intra_threads=4
+        )
+        if spec.family == "marian":
+            sp_src, sp_tgt = spm.SentencePieceProcessor(str(d / "source.spm")), spm.SentencePieceProcessor(str(d / "target.spm"))
+        elif spec.family == "sugoi":
+            sp_src = spm.SentencePieceProcessor(str(d / "spm/spm.ja.nopretok.model"))
+            sp_tgt = spm.SentencePieceProcessor(str(d / "spm/spm.en.nopretok.model"))
+        elif spec.family == "madlad":
+            sp_src = sp_tgt = spm.SentencePieceProcessor(str(d / "spiece.model"))
+        else:
+            sp_src = sp_tgt = spm.SentencePieceProcessor(str(d / "sentencepiece.bpe.model"))
+        parts = (tr, sp_src, sp_tgt)
+        if device == "cuda":
+            src, dst = (spec.pairs[0] if spec.pairs else ("ja", "en"))
+            for _ in range(6):
+                OfflineTranslator.run(spec, parts, _SAMPLES.get(src, _SAMPLES["ja"]), src, dst)
+        return parts
+
+    def _load(self, spec: ModelSpec):
+        device = self._get_device(spec.id)
+        with self._lock:
+            if self._loaded and self._loaded[:2] == (spec.id, device):
+                return self._loaded[2:]
+            try:
+                parts = self.build(spec, device)
+            except Exception:
+                if device == "cpu":
+                    raise
+                device, parts = "cpu", self.build(spec, "cpu")  # GPU broke (driver, VRAM...): stay usable
+            self._loaded = (spec.id, device, *parts)
+            return parts
+
+    @staticmethod
+    def run(spec: ModelSpec, parts, texts: list[str], source: str, target: str) -> list[str]:
+        tr, sp_src, sp_tgt = parts
+        if spec.family == "marian":
+            batch = [sp_src.encode(t, out_type=str) + ["</s>"] for t in texts]
+            res = tr.translate_batch(
+                batch, beam_size=4, max_decoding_length=max(32, 4 * max(map(len, batch))), repetition_penalty=1.1
+            )
+            return [sp_tgt.decode(r.hypotheses[0]).strip() for r in res]
+        if spec.family == "sugoi":
+            batch = [sp_src.encode(t, out_type=str) for t in texts]
+            res = tr.translate_batch(batch, beam_size=5, max_decoding_length=max(32, 4 * max(map(len, batch))))
+            return [sp_tgt.decode(r.hypotheses[0]).replace("<unk>", "").strip() for r in res]
+        if spec.family == "madlad":
+            tag = f"<2{MADLAD_CODES[target]}>"
+            batch = [sp_src.encode(f"{tag} {t}", out_type=str) + ["</s>"] for t in texts]
+            res = tr.translate_batch(
+                batch, beam_size=4, max_decoding_length=max(32, 4 * max(map(len, batch))), repetition_penalty=1.1
+            )
+            return [sp_tgt.decode(r.hypotheses[0]).strip() for r in res]
+        src_code, dst_code = NLLB_CODES[source], NLLB_CODES[target]
+        batch = [[src_code] + sp_src.encode(t, out_type=str) + ["</s>"] for t in texts]
+        res = tr.translate_batch(
+            batch,
+            target_prefix=[[dst_code]] * len(texts),
+            beam_size=4,
+            max_decoding_length=max(32, 4 * max(map(len, batch))),
+            repetition_penalty=1.1,
+        )
+        return [sp_tgt.decode(r.hypotheses[0][1:]).strip() for r in res]
 
     def translate_many(self, texts: list[str], source: str, target: str) -> list[str]:
         spec = self._spec(source, target)
         try:
-            tr, sp_src, sp_tgt = self._load(spec)
-            if spec.family == "marian":
-                batch = [sp_src.encode(t, out_type=str) + ["</s>"] for t in texts]
-                res = tr.translate_batch(
-                    batch, beam_size=4, max_decoding_length=max(32, 4 * max(map(len, batch))), repetition_penalty=1.1
-                )
-                return [sp_tgt.decode(r.hypotheses[0]).strip() for r in res]
-            src_code, dst_code = NLLB_CODES[source], NLLB_CODES[target]
-            batch = [[src_code] + sp_src.encode(t, out_type=str) + ["</s>"] for t in texts]
-            res = tr.translate_batch(
-                batch,
-                target_prefix=[[dst_code]] * len(texts),
-                beam_size=4,
-                max_decoding_length=max(32, 4 * max(map(len, batch))),
-                repetition_penalty=1.1,
-            )
-            return [sp_tgt.decode(r.hypotheses[0][1:]).strip() for r in res]
+            return self.run(spec, self._load(spec), texts, source, target)
         except UnsupportedPair:
             raise
         except Exception as ex:
@@ -215,3 +347,35 @@ class OfflineTranslator:
 
     def translate(self, text: str, source: str, target: str) -> str:
         return self.translate_many([text], source, target)[0]
+
+
+def tune_device(spec: ModelSpec) -> tuple[str, dict[str, float]]:
+    """Benchmark CPU vs GPU for this model on game-like lines (batch of 8, warmed up).
+
+    Returns (best device, {device: ms per line}). The GPU is only chosen if it is clearly
+    faster: for big models it often is not, and it uses VRAM the OCR may need.
+    """
+    import time
+
+    src, dst = spec.pairs[0] if spec.pairs else ("ja", "en")
+    texts = _SAMPLES.get(src, _SAMPLES["ja"])
+    from . import cuda
+
+    devices = ["cpu"] + (["cuda"] if cuda.status().ready else [])
+    timings: dict[str, float] = {}
+    for dev in devices:
+        try:
+            parts = OfflineTranslator.build(spec, dev)
+            OfflineTranslator.run(spec, parts, texts, src, dst)
+            t = time.perf_counter()
+            for _ in range(3):
+                OfflineTranslator.run(spec, parts, texts, src, dst)
+            timings[dev] = (time.perf_counter() - t) / (3 * len(texts)) * 1000
+        except Exception:
+            continue
+        finally:
+            parts = None
+    best = "cpu"
+    if "cuda" in timings and timings["cuda"] < timings.get("cpu", float("inf")) * 0.8:
+        best = "cuda"
+    return best, timings

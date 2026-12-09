@@ -174,13 +174,14 @@ def build_translator(
     on_event: Callable[[str], None] | None = None,
     get_offline_model: Callable[[], str] = lambda: "",
     prefer_offline: Callable[[], bool] = lambda: False,
+    get_offline_device: Callable[[str], str] = lambda _id: "cpu",
 ) -> FallbackTranslator:
     """Online: Google first (best quality), MyMemory as backup. The offline model (chosen in the
     Translation models dialog) is the last resort, or the first choice when `prefer_offline()`."""
     from .models import OfflineTranslator
 
     chain: list[Translator] = [GoogleFreeTranslator(), MyMemoryTranslator()]
-    offline = OfflineTranslator(get_offline_model)
+    offline = OfflineTranslator(get_offline_model, get_offline_device)
     return FallbackTranslator(chain, on_event, offline=offline, prefer_offline=prefer_offline)
 
 
