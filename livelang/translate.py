@@ -153,21 +153,34 @@ class FallbackTranslator:
 
     def translate_many(self, texts: list[str], source: str, target: str) -> list[str]:
         errors = []
+        unsupported = []
         for b in self._usable():
             try:
                 out = translate_many(b, texts, source, target)
-            except UnsupportedPair:
+            except UnsupportedPair as ex:
+                unsupported.append(str(ex))
                 continue
             except TranslationError as ex:
                 self._failed(b, ex)
-                errors.append(f"{b.name}: {ex}")
+                errors.append(f"{b.name}: {_short_reason(ex)}")
                 continue
             self._succeeded(b)
             return out
-        raise TranslationError("; ".join(errors) or "no translator available")
+        parts = errors + [f"offline: {u}" for u in unsupported]
+        raise TranslationError("; ".join(parts) or "no translator available")
 
     def translate(self, text: str, source: str, target: str) -> str:
         return self.translate_many([text], source, target)[0]
+
+
+def _short_reason(ex: Exception) -> str:
+    """One readable phrase per failed service (the chat shows them for every failed line)."""
+    msg = str(ex)
+    if "429" in msg or "Too Many Requests" in msg:
+        return "blocking us for now (too many requests)"
+    if "explicit source language" in msg:
+        return "needs a source language (not Auto-detect)"
+    return msg[:80]
 
 
 def build_translator(
