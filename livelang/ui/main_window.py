@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QComboBox,
     QCheckBox,
     QFrame,
@@ -37,6 +38,10 @@ from .models_dialog import ModelsDialog
 from .preview import PreviewWidget
 
 MODES = {"story": "Story (dialogue box)", "battle": "Battle (full screen)"}
+MODE_BUTTONS = {  # key -> (button label, tooltip)
+    "story": ("Story", "Dialogue box: watches a fixed region and translates once the text stops changing."),
+    "battle": ("Battle", "Full screen: detects text anywhere in the capture region (stylized text, lower accuracy)."),
+}
 
 
 class _Bridge(QObject):
@@ -92,38 +97,24 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ UI
 
     def _build_ui(self) -> None:
-        bar = QHBoxLayout()
-        bar.setSpacing(6)
-
-        bar.addWidget(QLabel("Window:"))
+        # Controls that live in the OPTIONS panel (created here, laid out below).
         self.window_combo = QComboBox()
-        self.window_combo.setMinimumWidth(280)
-        self.window_combo.setMaximumWidth(420)
+        self.window_combo.setToolTip("The game or app window to capture")
+        self.window_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.window_combo.setMinimumContentsLength(12)
         self.window_combo.activated.connect(self._on_window_chosen)
-        bar.addWidget(self.window_combo)
-        refresh = QToolButton(text="⟳", toolTip="Refresh window list")
-        refresh.clicked.connect(lambda: self.refresh_windows(select_hwnd=self.current.hwnd if self.current else None))
-        bar.addWidget(refresh)
-
-        bar.addSpacing(12)
-        bar.addWidget(QLabel("Mode:"))
-        self.mode_combo = QComboBox()
-        for key, label in MODES.items():
-            self.mode_combo.addItem(label, key)
-        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(self.settings.mode)))
-        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
-        bar.addWidget(self.mode_combo)
-
+        self.refresh_btn = QToolButton(text="⟳", toolTip="Refresh window list")
+        self.refresh_btn.clicked.connect(
+            lambda: self.refresh_windows(select_hwnd=self.current.hwnd if self.current else None)
+        )
         self.region_btn = QPushButton("Select region")
         self.region_btn.setToolTip("Drag a rectangle on the preview. Saved per window and per mode.")
         self.region_btn.clicked.connect(self._start_region_select)
-        bar.addWidget(self.region_btn)
         self.clear_region_btn = QToolButton(text="✕", toolTip="Clear region (use the whole window)")
         self.clear_region_btn.clicked.connect(lambda: self._apply_region(None))
-        bar.addWidget(self.clear_region_btn)
-
-        bar.addSpacing(12)
         self.src_combo, self.dst_combo = QComboBox(), QComboBox()
+        self.src_combo.setToolTip("Language of the text on screen (Auto-detect works for most games)")
+        self.dst_combo.setToolTip("Language to translate into")
         for code, name in LANGUAGES.items():
             self.src_combo.addItem(name, code)
             if code != "auto":
@@ -132,15 +123,29 @@ class MainWindow(QMainWindow):
         self.dst_combo.setCurrentIndex(max(0, self.dst_combo.findData(self.settings.target_lang)))
         self.src_combo.currentIndexChanged.connect(self._on_langs_changed)
         self.dst_combo.currentIndexChanged.connect(self._on_langs_changed)
-        bar.addWidget(self.src_combo)
-        bar.addWidget(QLabel("→"))
-        bar.addWidget(self.dst_combo)
+        self.models_btn = QPushButton("🌐 Translation models…")
+        self.models_btn.setToolTip("Download offline translation models (no internet, no rate limits)")
+        self.models_btn.clicked.connect(lambda: ModelsDialog(self.settings, self).exec())
 
+        # Top bar: one toggle button per mode, then the two main actions.
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.setExclusive(True)
+        self.mode_buttons: dict[str, QPushButton] = {}
+        current_mode = self.settings.mode if self.settings.mode in MODE_BUTTONS else "story"
+        for key, (label, tip) in MODE_BUTTONS.items():
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.setChecked(key == current_mode)
+            btn.setToolTip(tip)
+            btn.setMinimumWidth(80)
+            btn.setStyleSheet("QPushButton:checked { background: #9147ff; border-color: #b184ff; font-weight: bold; }")
+            self.mode_group.addButton(btn)
+            self.mode_buttons[key] = btn
+            bar.addWidget(btn)
+        self.mode_group.buttonClicked.connect(lambda _b: self._on_mode_changed())
         bar.addStretch(1)
-        models_btn = QPushButton("🌐 Translation models…")
-        models_btn.setToolTip("Download offline translation models (no internet, no rate limits)")
-        models_btn.clicked.connect(lambda: ModelsDialog(self.settings, self).exec())
-        bar.addWidget(models_btn)
         self.snapshot_btn = QPushButton(f"📸 Translate this moment ({self.settings.snapshot_hotkey})")
         self.snapshot_btn.clicked.connect(self.take_snapshot)
         bar.addWidget(self.snapshot_btn)
@@ -175,6 +180,28 @@ class MainWindow(QMainWindow):
             "which can jump around the screen."
         )
         self.reading_order_box.toggled.connect(self._on_reading_order_toggled)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+        grid.addWidget(QLabel("Window"), 0, 0)
+        row = QHBoxLayout()
+        row.addWidget(self.window_combo, 1)
+        row.addWidget(self.refresh_btn)
+        grid.addLayout(row, 0, 1)
+        grid.addWidget(QLabel("Region"), 1, 0)
+        row = QHBoxLayout()
+        row.addWidget(self.region_btn, 1)
+        row.addWidget(self.clear_region_btn)
+        grid.addLayout(row, 1, 1)
+        grid.addWidget(QLabel("Languages"), 2, 0)
+        row = QHBoxLayout()
+        row.addWidget(self.src_combo, 1)
+        row.addWidget(QLabel("→"))
+        row.addWidget(self.dst_combo, 1)
+        grid.addLayout(row, 2, 1)
+        grid.addWidget(self.models_btn, 3, 0, 1, 2)
+        self.options.body_layout.addLayout(grid)
         self.options.body_layout.addWidget(self.reading_order_box)
         cv.addWidget(self.options)
 
@@ -367,7 +394,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ mode / region / languages
 
     def _mode(self) -> str:
-        return self.mode_combo.currentData()
+        return next((k for k, b in self.mode_buttons.items() if b.isChecked()), "story")
 
     def _on_mode_changed(self) -> None:
         self.settings.mode = self._mode()
