@@ -158,6 +158,15 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.start_btn, 0, 1)
         self.snapshot_btn = QPushButton(f"📸 Translate this moment ({self.settings.snapshot_hotkey})")
         self.snapshot_btn.clicked.connect(self.take_snapshot)
+        self.snapshot_btn.setToolTip(
+            "Freeze the current frame and run the most thorough reading on it. "
+            "Handy for text that flashes by in battles. Works with the global hotkey, even while the game has focus."
+        )
+        self.snapshot_btn.setStyleSheet(  # cyan outline: stands out from Start without shouting
+            "QPushButton { border: 1px solid #00b8cc; border-radius: 4px; padding: 4px 12px; }"
+            "QPushButton:hover { background: #0b3a40; border-color: #00E5FF; }"
+            "QPushButton:disabled { border-color: #33333a; }"
+        )
         bar.addWidget(self.snapshot_btn, 0, 2, Qt.AlignmentFlag.AlignRight)
 
         self.preview = PreviewWidget()
