@@ -18,7 +18,7 @@ from PySide6.QtCore import QCoreApplication  # noqa: E402
 from livelang.config import CACHE_PATH  # noqa: E402,F401
 from livelang.ocr import RapidOcrEngine  # noqa: E402
 from livelang.pipeline import Pipeline  # noqa: E402
-from livelang.translate import GoogleFreeTranslator, TranslationCache  # noqa: E402
+from livelang.translate import TranslationCache, build_translator  # noqa: E402
 
 
 def secs(s: str) -> float:
@@ -78,7 +78,7 @@ def main():
         engine = RapidOcrEngine(args.provider)
     except Exception:
         engine = RapidOcrEngine()
-    pipe = Pipeline(engine, GoogleFreeTranslator(), TranslationCache(out / "cache.json"))
+    pipe = Pipeline(engine, build_translator(lambda m: print("NOTICE", m, flush=True)), TranslationCache(out / "cache.json"))
     pipe.mode = args.mode
     pipe.translating = True
     src = VideoSource(args.video, secs(args.start), secs(args.end))

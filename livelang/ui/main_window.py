@@ -25,7 +25,7 @@ from ..config import CACHE_PATH, Settings
 from ..hotkey import GlobalHotkey
 from ..ocr import RapidOcrEngine, benchmark_providers
 from ..pipeline import Pipeline
-from ..translate import LANGUAGES, GoogleFreeTranslator, TranslationCache
+from ..translate import LANGUAGES, TranslationCache, build_translator
 from .chat import ChatPanel
 from .preview import PreviewWidget
 
@@ -36,6 +36,7 @@ class _Bridge(QObject):
     """Delivers results from plain Python threads to the UI thread."""
     ocr_ready = Signal(object, str, str)  # engine, status message, level
     hotkey = Signal()
+    notice = Signal(str)  # translator backend events (rate limits, fallbacks)
 
 
 class MainWindow(QMainWindow):
@@ -51,6 +52,7 @@ class MainWindow(QMainWindow):
         self._bridge = _Bridge()
         self._bridge.ocr_ready.connect(self._on_ocr_ready)
         self._bridge.hotkey.connect(self.take_snapshot)
+        self._bridge.notice.connect(lambda m: self.chat.add_system(m, "warn"))
 
         self._build_ui()
         self.refresh_windows(select_title=settings.last_window_title)
@@ -230,7 +232,7 @@ class MainWindow(QMainWindow):
             self.start_btn.setText("OCR unavailable")
             return
         self.settings.save()
-        self.pipeline = Pipeline(engine, GoogleFreeTranslator(), self.cache)
+        self.pipeline = Pipeline(engine, build_translator(self._bridge.notice.emit), self.cache)
         self.pipeline.frame_ready.connect(self.preview.set_frame)
         self.pipeline.boxes_ready.connect(self._on_boxes)
         self.pipeline.message_added.connect(self._on_message)
