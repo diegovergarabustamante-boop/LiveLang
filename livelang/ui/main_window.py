@@ -195,37 +195,42 @@ class MainWindow(QMainWindow):
         cv = QVBoxLayout(chat_box)
         cv.setContentsMargins(0, 0, 0, 0)
         self.options = CollapsibleSection("OPTIONS")
-        self.reading_order_box = QCheckBox("Number boxes in reading order")
-        self.reading_order_box.setChecked(self.settings.reading_order_numbers)
-        self.reading_order_box.setToolTip(
-            "Numbers the detected texts by position: the topmost text is 1, then the ones on the same "
-            "line from left to right, then the next line down.\nOff: numbers follow detection order, "
-            "which can jump around the screen."
-        )
-        self.reading_order_box.toggled.connect(self._on_reading_order_toggled)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
-        grid.setColumnStretch(1, 1)
-        grid.addWidget(QLabel("Window"), 0, 0)
+
+        def labelled_grid() -> QGridLayout:
+            g = QGridLayout()
+            g.setHorizontalSpacing(8)
+            g.setVerticalSpacing(6)
+            g.setColumnMinimumWidth(0, 72)  # same label column in every section, so the fields line up
+            g.setColumnStretch(1, 1)
+            return g
+
+        # CAPTURE: what to read
+        capture = CollapsibleSection("CAPTURE")
+        grid = labelled_grid()
+        grid.addWidget(QLabel("Window", toolTip=self.window_combo.toolTip()), 0, 0)
         row = QHBoxLayout()
         row.addWidget(self.window_combo, 1)
         row.addWidget(self.refresh_btn)
         grid.addLayout(row, 0, 1)
-        grid.addWidget(QLabel("Region"), 1, 0)
+        grid.addWidget(QLabel("Region", toolTip=self.region_btn.toolTip()), 1, 0)
         row = QHBoxLayout()
         row.addWidget(self.region_btn, 1)
         row.addWidget(self.clear_region_btn)
         grid.addLayout(row, 1, 1)
-        grid.addWidget(QLabel("Languages"), 2, 0)
+        capture.body_layout.addLayout(grid)
+        self.options.body_layout.addWidget(capture)
+
+        # TRANSLATION: languages and engines
+        translation = CollapsibleSection("TRANSLATION")
+        grid = labelled_grid()
+        grid.addWidget(QLabel("Languages", toolTip="Source language → language to translate into"), 0, 0)
         row = QHBoxLayout()
         row.addWidget(self.src_combo, 1)
         row.addWidget(QLabel("→"))
         row.addWidget(self.dst_combo, 1)
-        grid.addLayout(row, 2, 1)
-        grid.addWidget(self.models_btn, 3, 0, 1, 2)
-        self.options.body_layout.addLayout(grid)
-        self.options.body_layout.addWidget(self.reading_order_box)
+        grid.addLayout(row, 0, 1)
+        grid.addWidget(self.models_btn, 1, 0, 1, 2)
+        translation.body_layout.addLayout(grid)
         self.cuda_box = QCheckBox("Use GPU (CUDA) for offline translation")
         self.cuda_box.setChecked(self.settings.use_cuda)
         self.cuda_box.setToolTip(
@@ -235,8 +240,23 @@ class MainWindow(QMainWindow):
             "Text recognition (OCR) is not affected by this option."
         )
         self.cuda_box.toggled.connect(self._on_cuda_toggled)
-        self.options.body_layout.addWidget(self.cuda_box)
-        self.options.body_layout.addWidget(self._build_preview_section())
+        translation.body_layout.addWidget(self.cuda_box)
+        self.options.body_layout.addWidget(translation)
+
+        # PREVIEW: how the game view and its numbered boxes look
+        self.reading_order_box = QCheckBox("Number boxes in reading order")
+        self.reading_order_box.setChecked(self.settings.reading_order_numbers)
+        self.reading_order_box.setToolTip(
+            "Numbers the detected texts by position: the topmost text is 1, then the ones on the same "
+            "line from left to right, then the next line down.\nOff: numbers follow detection order, "
+            "which can jump around the screen."
+        )
+        self.reading_order_box.toggled.connect(self._on_reading_order_toggled)
+        preview = self._build_preview_section()
+        preview.body_layout.addWidget(self.reading_order_box)
+        self.options.body_layout.addWidget(preview)
+
+        # DETECTION TIMING: when to read
         self.options.body_layout.addWidget(self._build_timing_section())
         cv.addWidget(self.options)
 
