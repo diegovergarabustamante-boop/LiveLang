@@ -35,6 +35,7 @@ class Settings:
     offline_timings: dict[str, dict[str, float]] = field(default_factory=dict)  # model id -> {device: ms/line}
     prefer_offline: bool = False  # try the offline model before the online services
     reading_order_numbers: bool = True  # number boxes top→bottom, then left→right
+    use_cuda: bool = True  # allow the NVIDIA GPU (CUDA) for offline translation; off = always the CPU
     last_window_title: str = ""
     ocr_provider: str = ""  # cached benchmark winner, "" = not decided yet
     ocr_provider_key: str = ""  # adapter/runtime fingerprint the choice was made for

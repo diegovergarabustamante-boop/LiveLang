@@ -218,6 +218,16 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.models_btn, 3, 0, 1, 2)
         self.options.body_layout.addLayout(grid)
         self.options.body_layout.addWidget(self.reading_order_box)
+        self.cuda_box = QCheckBox("Use GPU (CUDA) for offline translation")
+        self.cuda_box.setChecked(self.settings.use_cuda)
+        self.cuda_box.setToolTip(
+            "Runs offline translation models on your NVIDIA GPU when that is faster (needs the CUDA libraries "
+            "from Translation models…).\nTurn it off if your PC lags while playing: models then run on the CPU, "
+            "which is slower but leaves the GPU to the game. Applies immediately.\n"
+            "Text recognition (OCR) is not affected by this option."
+        )
+        self.cuda_box.toggled.connect(self._on_cuda_toggled)
+        self.options.body_layout.addWidget(self.cuda_box)
         cv.addWidget(self.options)
 
         # Centered title; the Clear button shares the same grid cell, pinned to the right.
@@ -274,6 +284,16 @@ class MainWindow(QMainWindow):
         esc = QAction(self, shortcut=QKeySequence(Qt.Key.Key_Escape), triggered=self._resume_live)
         self.addAction(esc)
         self._set_ready(False)
+
+    def _offline_device(self, model_id: str) -> str:
+        """Device for an offline model: the benchmark's pick, unless the user turned the GPU off."""
+        if self.settings.use_cuda and self.settings.offline_device.get(model_id) == "cuda":
+            return "cuda"
+        return "cpu"
+
+    def _on_cuda_toggled(self, on: bool) -> None:
+        self.settings.use_cuda = on
+        self.settings.save()  # the offline translator re-reads the device on its next translation and reloads
 
     def _on_reading_order_toggled(self, on: bool) -> None:
         self.settings.reading_order_numbers = on
@@ -342,7 +362,7 @@ class MainWindow(QMainWindow):
         self.settings.save()
         self.pipeline = Pipeline(engine, build_translator(
             self._bridge.notice.emit, lambda: self.settings.offline_model, lambda: self.settings.prefer_offline,
-            lambda mid: self.settings.offline_device.get(mid, "cpu"),
+            self._offline_device,
         ), self.cache)
         self.pipeline.frame_ready.connect(self.preview.set_frame)
         self.pipeline.boxes_ready.connect(self._on_boxes)
