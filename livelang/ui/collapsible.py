@@ -10,17 +10,17 @@ _QWIDGETSIZE_MAX = 16777215
 class CollapsibleSection(QWidget):
     """Clickable centered header (with a ▾/▸ chevron) above a body that expands/collapses.
 
-    Starts expanded. `body_layout` is where callers add their widgets.
+    Starts expanded unless `expanded=False`. `body_layout` is where callers add their widgets.
     """
 
-    def __init__(self, title: str, parent: QWidget | None = None, duration_ms: int = 180):
+    def __init__(self, title: str, parent: QWidget | None = None, duration_ms: int = 180, expanded: bool = True):
         super().__init__(parent)
         self._title = title
-        self._expanded = True
+        self._expanded = expanded
 
         self.header = QToolButton()
         self.header.setCheckable(True)
-        self.header.setChecked(True)
+        self.header.setChecked(expanded)
         self.header.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -36,6 +36,8 @@ class CollapsibleSection(QWidget):
         self.body_layout.setContentsMargins(8, 2, 8, 6)
         self.body_layout.setSpacing(4)
 
+        if not expanded:
+            self.body.hide()
         self._anim = QPropertyAnimation(self.body, b"maximumHeight", self)
         self._anim.setDuration(duration_ms)
         self._anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
