@@ -25,6 +25,38 @@ class Profile:
 
 
 @dataclass
+class DetectionTiming:
+    """When LiveLang reads the screen. Defaults are the values tuned on real gameplay."""
+    story_settle_ms: int = 550  # dialogue box must stay unchanged this long (typewriter pauses at punctuation)
+    story_threshold_pct: float = 0.4  # % of pixels that must change to count as "changed"
+    battle_settle_ms: int = 150  # full screen must stay still this long
+    battle_threshold_pct: float = 1.0
+    battle_max_wait_ms: int = 1000  # battle scenes never stand still: force a read at least this often
+
+    # field -> (min, max); loading clamps to these so a hand-edited file can't break the detector
+    LIMITS = {
+        "story_settle_ms": (100, 3000),
+        "story_threshold_pct": (0.05, 5.0),
+        "battle_settle_ms": (50, 2000),
+        "battle_threshold_pct": (0.1, 10.0),
+        "battle_max_wait_ms": (300, 5000),
+    }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "DetectionTiming":
+        default = cls()
+        values = {}
+        for name, (lo, hi) in cls.LIMITS.items():
+            try:
+                v = float(data.get(name, getattr(default, name)))
+            except (TypeError, ValueError):
+                v = float(getattr(default, name))
+            v = min(hi, max(lo, v))
+            values[name] = type(getattr(default, name))(round(v, 2) if isinstance(getattr(default, name), float) else round(v))
+        return cls(**values)
+
+
+@dataclass
 class Settings:
     source_lang: str = "ja"
     target_lang: str = "en"
@@ -35,6 +67,7 @@ class Settings:
     offline_timings: dict[str, dict[str, float]] = field(default_factory=dict)  # model id -> {device: ms/line}
     prefer_offline: bool = False  # try the offline model before the online services
     reading_order_numbers: bool = True  # number boxes top→bottom, then left→right
+    timing: DetectionTiming = field(default_factory=DetectionTiming)
     use_cuda: bool = True  # allow the NVIDIA GPU (CUDA) for offline translation; off = always the CPU
     last_window_title: str = ""
     ocr_provider: str = ""  # cached benchmark winner, "" = not decided yet
@@ -54,8 +87,9 @@ class Settings:
             k: Profile(**{f: (v if f == "ignore_patterns" else (tuple(v) if v else None)) for f, v in p.items()})
             for k, p in data.pop("profiles", {}).items()
         }
+        timing = DetectionTiming.from_dict(data.pop("timing", None) or {})
         known = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
-        return cls(**known, profiles=profiles)
+        return cls(**known, profiles=profiles, timing=timing)
 
     def save(self) -> None:
         APP_DIR.mkdir(parents=True, exist_ok=True)

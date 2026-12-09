@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .capture import WindowSource
 from .change import StabilityDetector
-from .config import Region
+from .config import DetectionTiming, Region
 from .filters import StaticTextFilter, compile_patterns, drop_ignored, drop_noise, is_similar
 from .ocr import OcrEngine, TextBlock, drop_furigana, group_lines, is_translatable, joiner_for, reading_order
 from .translate import TranslationCache, TranslationError, Translator, normalize, translate_many
@@ -59,6 +59,7 @@ class Pipeline(QObject):
         self.mode = "story"
         self.region: Region | None = None
         self.translating = False
+        self.timing = DetectionTiming()
         self.reading_order = True  # number boxes top→bottom, left→right (otherwise OCR/grouping order)
         self.ignore_patterns: list = []  # compiled regexes from the profile (app-specific UI text)
 
@@ -119,9 +120,19 @@ class Pipeline(QObject):
     # ------------------------------------------------------------ worker thread
 
     def _make_detector(self) -> StabilityDetector:
+        t = self.timing
         if self.mode == "battle":
-            return StabilityDetector(settle_s=0.15, change_threshold=0.01, max_wait_s=1.0)
-        return StabilityDetector(settle_s=0.55)  # typewriter text pauses at punctuation
+            return StabilityDetector(
+                settle_s=t.battle_settle_ms / 1000,
+                change_threshold=t.battle_threshold_pct / 100,
+                max_wait_s=t.battle_max_wait_ms / 1000,
+            )
+        return StabilityDetector(settle_s=t.story_settle_ms / 1000, change_threshold=t.story_threshold_pct / 100)
+
+    def set_timing(self, timing: DetectionTiming) -> None:
+        """Apply new timing right away. Only the detector restarts: learned UI filters and dedupe stay."""
+        self.timing = timing
+        self._detector = self._make_detector()
 
     def _region_rect(self, frame: np.ndarray) -> tuple[int, int, int, int]:
         fh, fw = frame.shape[:2]
