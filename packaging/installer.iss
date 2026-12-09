@@ -16,13 +16,17 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\LiveLang.exe
 WizardStyle=modern
 SetupIconFile=..\livelang\assets\icon.ico
+; Tells Explorer to refresh icons at the end of the install (picks up a changed app icon).
+ChangesAssociations=yes
 
 [Files]
 Source: "..\dist\LiveLang\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{group}\LiveLang"; Filename: "{app}\LiveLang.exe"
-Name: "{autodesktop}\LiveLang"; Filename: "{app}\LiveLang.exe"; Tasks: desktopicon
+; Icons point at the .ico file (not the exe): a new icon path makes Windows read it fresh instead of
+; showing the old icon it cached for LiveLang.exe after an update.
+Name: "{group}\LiveLang"; Filename: "{app}\LiveLang.exe"; IconFilename: "{app}\_internal\livelang\assets\icon.ico"
+Name: "{autodesktop}\LiveLang"; Filename: "{app}\LiveLang.exe"; IconFilename: "{app}\_internal\livelang\assets\icon.ico"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
