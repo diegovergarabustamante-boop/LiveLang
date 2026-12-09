@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, gpu, updater
+from .. import __version__, cuda, gpu, updater
 from ..capture import WindowInfo, WindowSource, list_windows
 from ..config import CACHE_PATH, Settings
 from ..hotkey import GlobalHotkey
@@ -49,6 +49,7 @@ class _Bridge(QObject):
     ocr_ready = Signal(object, str, str)  # engine, status message, level
     hotkey = Signal()
     notice = Signal(str)  # translator backend events (rate limits, fallbacks)
+    cuda_checked = Signal(object)  # cuda.CudaStatus
     update_checked = Signal(object, str, bool)  # Release | None, error message, user-initiated
     update_progress = Signal(int, int)  # downloaded, total bytes
     update_downloaded = Signal(object, str)  # installer Path | None, error message
@@ -71,6 +72,7 @@ class MainWindow(QMainWindow):
         self._bridge.ocr_ready.connect(self._on_ocr_ready)
         self._bridge.hotkey.connect(self.take_snapshot)
         self._bridge.notice.connect(lambda m: self.chat.add_system(m, "warn"))
+        self._bridge.cuda_checked.connect(self._on_cuda_checked)
         self._bridge.update_checked.connect(self._on_update_checked)
         self._bridge.update_progress.connect(self._on_update_progress)
         self._bridge.update_downloaded.connect(self._on_update_downloaded)
@@ -92,6 +94,7 @@ class MainWindow(QMainWindow):
 
         self.notices.add("Preparing OCR engine and checking for a GPU…")
         threading.Thread(target=self._init_ocr, name="ocr-init", daemon=True).start()
+        threading.Thread(target=lambda: self._bridge.cuda_checked.emit(cuda.status()), name="cuda-check", daemon=True).start()
         QTimer.singleShot(3000, lambda: self.check_for_updates(user_initiated=False))  # once per launch
 
     # ------------------------------------------------------------ UI
@@ -290,6 +293,13 @@ class MainWindow(QMainWindow):
         if self.settings.use_cuda and self.settings.offline_device.get(model_id) == "cuda":
             return "cuda"
         return "cpu"
+
+    def _on_cuda_checked(self, st) -> None:
+        """No usable NVIDIA GPU: the option can't do anything, so say so instead of offering it."""
+        if st.state in ("no_gpu", "old_driver", "no_ct2"):
+            self.cuda_box.setEnabled(False)
+            self.cuda_box.setText("Use GPU (CUDA) for offline translation — unavailable")
+            self.cuda_box.setToolTip(st.message)
 
     def _on_cuda_toggled(self, on: bool) -> None:
         self.settings.use_cuda = on
