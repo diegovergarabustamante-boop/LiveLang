@@ -76,6 +76,8 @@ class Settings:
     preview_fps: int = 30  # 15 | 30 | 60: capture + preview rate (can't exceed the game's own frame rate)
     preview_quality: str = "high"  # fast | balanced | high: how the frame is scaled into the preview
     preview_sharpen: str = "medium"  # off | low | medium | high: sharpening after the "high" downscale
+    window_geometry: str = ""  # Qt saveGeometry() as base64: size, position, maximized/full screen
+    splitter_state: str = ""  # Qt QSplitter.saveState() as base64: game preview vs chat width
     use_cuda: bool = True  # allow the NVIDIA GPU (CUDA) for offline translation; off = always the CPU
     last_window_title: str = ""
     ocr_provider: str = ""  # cached benchmark winner, "" = not decided yet

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import threading
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -81,6 +81,7 @@ class MainWindow(QMainWindow):
         self._last_batch: int | None = None  # batch whose divider is already in the chat
 
         self._build_ui()
+        self._restore_layout()
         self.refresh_windows(select_title=settings.last_window_title)
 
         self.hotkey = GlobalHotkey(settings.snapshot_hotkey, self._bridge.hotkey.emit)
@@ -255,7 +256,7 @@ class MainWindow(QMainWindow):
         cv.addWidget(self.notices)
         cv.addWidget(self.chat, 1)
 
-        split = QSplitter(Qt.Orientation.Horizontal)
+        split = self.splitter = QSplitter(Qt.Orientation.Horizontal)
         split.addWidget(left)
         split.addWidget(chat_box)
         split.setStretchFactor(0, 3)
@@ -807,8 +808,20 @@ class MainWindow(QMainWindow):
         updater.launch_installer(path)
         self.close()  # runs closeEvent (saves settings + cache); QApplication.quit() would skip it
 
+    def _restore_layout(self) -> None:
+        """Window size/position/maximized state and the preview/chat split from the last session."""
+        if self.settings.window_geometry:
+            self.restoreGeometry(QByteArray.fromBase64(self.settings.window_geometry.encode()))
+        if self.settings.splitter_state:
+            self.splitter.restoreState(QByteArray.fromBase64(self.settings.splitter_state.encode()))
+
+    def _remember_layout(self) -> None:
+        self.settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode()
+        self.settings.splitter_state = bytes(self.splitter.saveState().toBase64()).decode()
+
     def closeEvent(self, e) -> None:
         # Save first: if stopping the capture/OCR threads fails or hangs, the user's choices are already on disk.
+        self._remember_layout()
         self.settings.save()
         self.cache.save()
         self.hotkey.close()
