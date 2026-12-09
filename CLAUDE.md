@@ -59,8 +59,8 @@ capture (WGC) → change detection → [stability wait] → text detection → O
 | Image ops | OpenCV, NumPy | diff, preprocessing (contrast, outline removal for stylized text) |
 | Text detection + OCR | **RapidOCR** (PaddleOCR models on ONNX Runtime) | Japanese models; `onnxruntime-directml` → works on any GPU vendor on Windows |
 | OCR (stylized/vertical JP) | **manga-ocr** (optional, torch) | recognition only, great on manga/game fonts; used in Snapshot mode |
-| Translation (offline) | CTranslate2 JP→EN model (e.g. Sugoi / opus-mt ja-en) | GPU if available |
-| Translation (online, free) | Google Translate public gtx endpoint (own client) | current default; no key |
+| Translation (offline) | CTranslate2 models chosen by the user: Sugoi v4 / OPUS-MT / NLLB / MADLAD | CPU, or NVIDIA GPU via CUDA (auto-benchmarked per model) |
+| Translation (online, free) | Google gtx endpoint → MyMemory (fallback chain) | no key; Google rate-limits hard (429) |
 | GPU detection | ONNX Runtime providers + `torch.cuda` (if installed) + WMI/DXGI adapter name | report vendor + model to user |
 
 All OCR and translation backends sit behind small interfaces (`OcrEngine`, `Translator`)
@@ -73,16 +73,40 @@ hotkeys, glossary, preferred engines. FGO is just the first profile.
 
 ## Roadmap
 1. ✅ **MVP:** window picker + region selector + Story mode + side chat with numbered boxes
-   + GPU detection notice + translation cache. (Translation uses free Google for now;
-   an offline translator is still pending.)
+   + GPU detection notice + translation cache.
 2. ✅ Snapshot hotkey ("Translate this moment", F9) — freezes the preview with its boxes.
-3. 🟡 Battle / full-screen mode: works (grouping, dedupe, script filter). Still to do:
+3. 🟡 Battle / full-screen mode: works (grouping, dedupe, script filter, noise filter). Still to do:
    stylized-text preprocessing, merging stacked short labels (バトル/メニュー).
-4. Profiles + glossary editor (regions per window+mode are already saved).
-   Glossary matters: machine translation of game terms is literal (残り1体 → "1 body left").
-5. Optional overlay mode (option 1).
-6. Optional paid backends (LLM translation, vision-model OCR) — only if free quality isn't enough.
-7. ✅ Offline translators (CTranslate2) chosen/downloaded by the user in "Translation models…".
+4. ⬜ Profiles + glossary editor (regions per window+mode are already saved; `ignore_patterns` exists but has no UI).
+   Glossary matters: machine translation of game terms is literal (残り1体 → "1 body left",
+   陣地作成 → "Circumstances Creation", アーツ → "Alts").
+5. ⬜ Optional overlay mode (option 1).
+6. ⬜ Optional paid backends (LLM translation, vision-model OCR) — only if free quality isn't enough.
+7. ✅ Offline translators (CTranslate2) chosen/downloaded by the user in "Translation models…",
+   with optional NVIDIA GPU acceleration (CUDA libs installed on request).
+
+## Status log
+### 2026-12-09 — first test with real gameplay (RefImages/*.mp4, 14:47, FGO JP, 1858×934)
+Friend's segments of interest: 0:35–1:40, 2:00–4:00, 4:08–4:28, 5:04–6:15 (story), **7:20–8:10 (battle, IMPORTANT)**,
+9:15–13:28. Replayed in real time through the real `Pipeline` with `tools/video_test.py`.
+Done today (all committed):
+- Test harness `tools/video_test.py` (+ `probe_lines.py`, `bench_models.py`); mp4s are git-ignored.
+- **Translator fallback chain** (Google → MyMemory → offline model) with per-backend exponential cooldown and chat notices.
+- **Generic filters** (`filters.py`): static-UI learner, profile `ignore_patterns`, single-glyph noise drop, fuzzy dedupe.
+- **Offline models** (`models.py`, `ui/models_dialog.py`): catalog with pros/cons, download/cancel/delete/select,
+  "prefer offline" option. **CUDA** (`cuda.py`): detect → one-click install → per-model CPU/GPU benchmark.
+- Story settle time 0.35 → 0.55 s (typewriter pauses at punctuation).
+
+### Pending (next steps, roughly by value)
+1. **Glossary** (per profile, applied before/after translation) + UI to edit it and `ignore_patterns`. Biggest quality win for game terms and OCR typos.
+2. **Story mode: separate the speaker name from the dialogue** (name tag sits left/above the text; today it is glued: "マシュあ、はい。…"). Show as "Mashu: …".
+3. **Default model policy**: proposal — Sugoi v4 for ja→en, MADLAD-3B (Apache-2.0) for ja→es. Compare MADLAD vs NLLB on ja→es with game lines (only ja→en was benchmarked). Verify Sugoi's NTT license before any distribution.
+4. **Battle mode**: OCR noise still reaches translation (`チャージタ仏6`, `メ二ュ`); add fuzzy-match against a profile vocabulary, min-confidence per block, merge stacked labels. Consider running OCR only on changed sub-regions (full frame 0.3–1.4 s).
+5. **Re-run all 6 segments with Sugoi** and judge quality; only 0:35–1:40 was translated by Google before it blocked us, and 7:20–8:10 with OPUS/Sugoi.
+6. Chat UX for typewriter partials (update the previous message instead of adding a new one) and for offline model load time (first batch ≈ 2 s).
+7. Verify the CUDA install from a clean machine (only tested with a warm pip cache; ~555 MB real download), and behaviour when VRAM is short (OCR on DirectML + model on CUDA share the GPU).
+8. Decide how to ship dependencies (`ctranslate2`, `sentencepiece` are in requirements.txt; `setup.bat` untested with them).
+9. Open questions below (emulator, friend's GPU).
 
 ## Current implementation (v0.1)
 Run: `setup.bat` once, then `run.bat` (or `.venv\Scripts\python -m livelang`).
@@ -100,33 +124,53 @@ Run: `setup.bat` once, then `run.bat` (or `.venv\Scripts\python -m livelang`).
 | `livelang/pipeline.py` | background loop thread → Qt signals; batches translations per frame |
 | `livelang/hotkey.py` | global hotkey via `RegisterHotKey` in its own message-loop thread |
 | `livelang/ui/` | `main_window`, `preview` (frame + region + numbered boxes, region drag), `chat`, `models_dialog` (download/select offline models with pros/cons) |
-| `tools/` | `video_test.py` (plays a video in real time through the real Pipeline), `probe_lines.py` (raw OCR lines of video frames), `try_image.py` (OCR on files), `fake_game.py` (window cycling images), `smoke_test.py` (drives the real UI, saves screenshots), `probe_ocr.py` |
+| `tools/` | `video_test.py` (plays a video in real time through the real Pipeline; `--mode story|battle --offline ID --device cpu|cuda`), `probe_lines.py` (raw OCR lines of video frames), `bench_models.py` (download + quality/speed of offline models), `try_image.py` (OCR on files), `fake_game.py` (window cycling images), `smoke_test.py` (drives the real UI, saves screenshots), `probe_ocr.py` |
 
 Settings/cache: `%APPDATA%\LiveLang\settings.json`, `translation_cache.json`.
-Test images: `RefImages/` (FGO JP screenshots).
+Offline models: `%APPDATA%\LiveLang\models\<id>`; CUDA libs: `%APPDATA%\LiveLang\cuda`.
+Test material: `RefImages/` (FGO JP screenshots; the gameplay `.mp4` is git-ignored).
 
 ### Findings worth remembering
-- **Google's free gtx endpoint rate-limits hard (HTTP 429, later a captcha redirect) in battle mode** (dozens of
-  distinct OCR strings per scene). Hence the `FallbackTranslator` chain. MyMemory works as backup (~5000 chars/day,
-  one request per text). The real fix is an offline model: own CTranslate2 backend (`models.py`); `argostranslate` was rejected
-  because it pulls `torch` via `stanza` (GBs). Measured on CPU: OPUS-MT ~20 ms/line, NLLB-600M ~130 ms/line.
-  **CUDA (CTranslate2) needs NVIDIA's cuBLAS, not shipped in the wheel**; the newest cuBLAS has no Windows wheel (pin the version). GPU kernels need ~6 warm-up
-  batches: un-warmed GPU looked 5-10× *slower* than CPU. Warmed, RTX 4060 vs CPU per line: OPUS 8 vs 20 ms, Sugoi 10 vs 43-56 ms, MADLAD-3B 149 vs 393 ms.
-  Sugoi v4 on GPU in the real battle video: 0 errors, median 0.2 s translation latency, much better than OPUS (see `tools/bench_models.py`).
-  Marian models need an explicit `</s>` on the source tokens or they loop. HF repo `gaudi/opus-mt-en-es-ctranslate2` has no model.bin.
-- Story mode must not hardcode game UI words (SKIP/AUTO/LOG): `StaticTextFilter` learns buttons by behaviour;
-  app-specific leftovers go in the profile's `ignore_patterns` (edit settings.json; no UI yet).
-- Real gameplay recording (RefImages/*.mp4, git-ignored) tested with `tools/video_test.py`: story OCR ~0.2–0.4 s,
-  battle full-frame OCR ~0.4–1.4 s in the harness.
+**Translation backends**
+- **Google's free gtx endpoint rate-limits hard** (HTTP 429, later a captcha redirect on the IP) in battle mode: dozens of
+  distinct OCR strings per scene, and OCR flicker makes "new" strings that miss the cache. Hence the `FallbackTranslator` chain.
+  MyMemory works as backup (~5000 chars/day per IP, one request per text — not enough for continuous battle). Lingva is behind Cloudflare.
+- `deep-translator`'s Google backend failed (TooManyRequests on first call); direct gtx endpoint works (until it doesn't).
+- Rejected `argostranslate`: it pulls `torch` via `stanza` (multi-GB). Own CTranslate2 backend instead (`ctranslate2` + `sentencepiece` only).
+
+**Offline models (CTranslate2, measured on this PC: RTX 4060 8 GB)**
+- Per line, CPU / GPU(warmed): OPUS-MT 20 / 8 ms · Sugoi v4 43–56 / 10 ms · NLLB-1.3B ~530 ms CPU · MADLAD-3B 393 / 149 ms.
+- **Quality on game lines**: Sugoi v4 ≫ OPUS-MT (OPUS hallucinates on long skill descriptions, e.g. "We're going to have to do
+  something about it."). MADLAD-3B and NLLB-1.3B are fluent but slower; NLLB is CC-BY-NC, MADLAD is Apache-2.0, Sugoi has a custom NTT license.
+- Sugoi v4 on GPU in the real battle video (7:20–8:10): 70 translations, 0 errors, median latency 0.2 s.
+- **CUDA**: CTranslate2 sees the GPU (`get_cuda_device_count`) but fails with `cublas64_12.dll not found` until NVIDIA's cuBLAS
+  is installed. Latest `nvidia-cublas-cu12` has no Windows wheel → pin `12.9.2.10`; `nvidia-cuda-runtime-cu12` is not needed.
+  Install with `pip --target %APPDATA%\LiveLang\cuda` and `os.add_dll_directory` + PATH. cuDNN not needed for translation.
+- **GPU kernels need ~6 warm-up batches**; un-warmed, the GPU looked 5–10× *slower* than the CPU. Never decide CPU vs GPU
+  without warming up, and never assume the GPU wins — benchmark per model (`models.tune_device`, only picks GPU if ≥20 % faster).
+- Marian (OPUS) models need an explicit `</s>` on the source tokens or they loop endlessly. NLLB needs the src language code
+  prefix + `target_prefix`; MADLAD needs a `<2xx>` tag. HF repo `gaudi/opus-mt-en-es-ctranslate2` has no `model.bin` (unusable).
+- Model downloads are fast (~40 MB/s here); models live in `%APPDATA%\LiveLang\models` (≈9 GB if all are installed).
+
+**Real gameplay (tools/video_test.py)**
+- Story OCR ~0.2–0.4 s after the text settles; battle full-frame OCR 0.3–1.4 s (varies with scene and GPU contention).
+- Story mode without a drawn region reads game UI too ("SKIP", "AUTO", "LOG"). Don't hardcode those words (the app is generic):
+  `StaticTextFilter` learns static buttons by behaviour (same spot, similar text, ≥5 reads, tolerant to OCR flicker like SKIP/SKIPW);
+  app-specific leftovers go in the profile's `ignore_patterns`. Drawing the dialogue region is still the best fix.
+- OCR garbage on stylized battle text: icons read as single kanji (米, 口), `チャージ` → `チャージタ仏`; single-glyph noise is dropped,
+  fuzzy dedupe stops flicker from creating new chat messages.
+- Qt gotcha for test scripts: signals emitted from the pipeline thread to plain callables are queued — the main thread must pump
+  `QCoreApplication.processEvents()`. Also set `PYTHONIOENCODING=utf-8` when printing Japanese on Windows.
+
+**OCR / GPU (earlier work)**
 - The default RapidOCR model (PP-OCRv6 `ch`, small) reads Japanese + Latin well; no need for the `japan` rec model so far.
 - **DirectML is ~5× faster than CPU** (full 1338×740 battle frame: ~300 ms vs ~1600 ms on RTX 4060)
   **but only after warm-up per input shape** — each new shape costs ~1 s. Hence the
   recognizer width is rounded up to 160-px buckets (`_patch_rec_width_buckets`), and the
   provider benchmark uses varied inputs. The benchmark winner is cached per adapter+runtime.
-- `onnxruntime-directml` covers NVIDIA/AMD/Intel. CUDA (`onnxruntime-gpu`) is not installed
+- `onnxruntime-directml` covers NVIDIA/AMD/Intel. `onnxruntime-gpu` (CUDA) is not installed
   (conflicts with the DirectML package; huge download) — DirectML is good enough for now.
 - Det must use `limit_type=max`: the default `min/736` upscales small regions and is slow.
-- `deep-translator`'s Google backend failed (TooManyRequests on first call); direct gtx endpoint works.
 - For source languages with their own script (ja/zh/ko/ru), text without that script is
   skipped (e.g. "NP" was being translated to "notario público").
 
