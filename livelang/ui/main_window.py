@@ -27,6 +27,7 @@ from ..ocr import RapidOcrEngine, benchmark_providers
 from ..pipeline import Pipeline
 from ..translate import LANGUAGES, TranslationCache, build_translator
 from .chat import ChatPanel
+from .models_dialog import ModelsDialog
 from .preview import PreviewWidget
 
 MODES = {"story": "Story (dialogue box)", "battle": "Battle (full screen)"}
@@ -119,6 +120,10 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.dst_combo)
 
         bar.addStretch(1)
+        models_btn = QPushButton("🌐 Translation models…")
+        models_btn.setToolTip("Download offline translation models (no internet, no rate limits)")
+        models_btn.clicked.connect(lambda: ModelsDialog(self.settings, self).exec())
+        bar.addWidget(models_btn)
         self.snapshot_btn = QPushButton(f"📸 Translate this moment ({self.settings.snapshot_hotkey})")
         self.snapshot_btn.clicked.connect(self.take_snapshot)
         bar.addWidget(self.snapshot_btn)
@@ -232,7 +237,9 @@ class MainWindow(QMainWindow):
             self.start_btn.setText("OCR unavailable")
             return
         self.settings.save()
-        self.pipeline = Pipeline(engine, build_translator(self._bridge.notice.emit), self.cache)
+        self.pipeline = Pipeline(engine, build_translator(
+            self._bridge.notice.emit, lambda: self.settings.offline_model, lambda: self.settings.prefer_offline
+        ), self.cache)
         self.pipeline.frame_ready.connect(self.preview.set_frame)
         self.pipeline.boxes_ready.connect(self._on_boxes)
         self.pipeline.message_added.connect(self._on_message)

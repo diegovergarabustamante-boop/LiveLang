@@ -6,3 +6,5 @@ rapidocr>=3.4
 onnxruntime-directml
 windows-capture>=1.4
 pywin32
+ctranslate2        # offline translation models (optional, downloaded from the app)
+sentencepiece

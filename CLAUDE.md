@@ -82,7 +82,7 @@ hotkeys, glossary, preferred engines. FGO is just the first profile.
    Glossary matters: machine translation of game terms is literal (残り1体 → "1 body left").
 5. Optional overlay mode (option 1).
 6. Optional paid backends (LLM translation, vision-model OCR) — only if free quality isn't enough.
-7. Offline translator (CTranslate2 JP→EN) as an alternative to online Google.
+7. ✅ Offline translators (CTranslate2) chosen/downloaded by the user in "Translation models…".
 
 ## Current implementation (v0.1)
 Run: `setup.bat` once, then `run.bat` (or `.venv\Scripts\python -m livelang`).
@@ -93,11 +93,12 @@ Run: `setup.bat` once, then `run.bat` (or `.venv\Scripts\python -m livelang`).
 | `livelang/capture.py` | window list (pywin32) + `WindowSource` (windows-capture/WGC), crops title bar via DWM frame bounds |
 | `livelang/change.py` | `StabilityDetector`: fires when region changed then settled; `max_wait_s` for battle |
 | `livelang/ocr.py` | `RapidOcrEngine`, provider benchmark, furigana drop, line grouping, script filter |
-| `livelang/translate.py` | `GoogleFreeTranslator` (gtx, batched), `MyMemoryTranslator`, optional offline `ArgosTranslator`, `FallbackTranslator` (per-backend exponential cooldown; notices go to the chat), `TranslationCache` |
+| `livelang/translate.py` | `GoogleFreeTranslator` (gtx, batched), `MyMemoryTranslator`, `FallbackTranslator` (per-backend exponential cooldown; notices go to the chat), `TranslationCache` |
+| `livelang/models.py` | Catalog (`CATALOG` of `ModelSpec`) + downloader + `OfflineTranslator` for optional offline CTranslate2 models (OPUS-MT ja/zh/ko→en ~155 MB Apache-2.0; NLLB-200 600M ~650 MB CC-BY-NC, any pair). Stored in `%APPDATA%\LiveLang\models` |
 | `livelang/filters.py` | Generic OCR filters: `StaticTextFilter` (buttons/HUD = same spot, similar text, many reads), profile `ignore_patterns`, single-glyph noise, fuzzy dedupe |
 | `livelang/pipeline.py` | background loop thread → Qt signals; batches translations per frame |
 | `livelang/hotkey.py` | global hotkey via `RegisterHotKey` in its own message-loop thread |
-| `livelang/ui/` | `main_window`, `preview` (frame + region + numbered boxes, region drag), `chat` |
+| `livelang/ui/` | `main_window`, `preview` (frame + region + numbered boxes, region drag), `chat`, `models_dialog` (download/select offline models with pros/cons) |
 | `tools/` | `video_test.py` (plays a video in real time through the real Pipeline), `probe_lines.py` (raw OCR lines of video frames), `try_image.py` (OCR on files), `fake_game.py` (window cycling images), `smoke_test.py` (drives the real UI, saves screenshots), `probe_ocr.py` |
 
 Settings/cache: `%APPDATA%\LiveLang\settings.json`, `translation_cache.json`.
@@ -106,8 +107,9 @@ Test images: `RefImages/` (FGO JP screenshots).
 ### Findings worth remembering
 - **Google's free gtx endpoint rate-limits hard (HTTP 429, later a captcha redirect) in battle mode** (dozens of
   distinct OCR strings per scene). Hence the `FallbackTranslator` chain. MyMemory works as backup (~5000 chars/day,
-  one request per text). The real fix is an offline model (Argos/CTranslate2); `argostranslate` normally pulls
-  `torch` via `stanza` (GBs) — install it with `--no-deps` plus `ctranslate2 sentencepiece minisbd`.
+  one request per text). The real fix is an offline model: own CTranslate2 backend (`models.py`); `argostranslate` was rejected
+  because it pulls `torch` via `stanza` (GBs). Measured on CPU: OPUS-MT ~20 ms/line, NLLB-600M ~130 ms/line.
+  Marian models need an explicit `</s>` on the source tokens or they loop. HF repo `gaudi/opus-mt-en-es-ctranslate2` has no model.bin.
 - Story mode must not hardcode game UI words (SKIP/AUTO/LOG): `StaticTextFilter` learns buttons by behaviour;
   app-specific leftovers go in the profile's `ignore_patterns` (edit settings.json; no UI yet).
 - Real gameplay recording (RefImages/*.mp4, git-ignored) tested with `tools/video_test.py`: story OCR ~0.2–0.4 s,
