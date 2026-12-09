@@ -28,3 +28,5 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Run]
 Filename: "{app}\LiveLang.exe"; Description: "Launch LiveLang"; Flags: nowait postinstall skipifsilent
+; Silent installs come from the in-app updater: relaunch the app afterwards.
+Filename: "{app}\LiveLang.exe"; Flags: nowait skipifnotsilent

@@ -7,10 +7,13 @@ import threading
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QSplitter,
     QStatusBar,
@@ -19,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import gpu
+from .. import __version__, gpu, updater
 from ..capture import WindowInfo, WindowSource, list_windows
 from ..config import CACHE_PATH, Settings
 from ..hotkey import GlobalHotkey
@@ -38,6 +41,9 @@ class _Bridge(QObject):
     ocr_ready = Signal(object, str, str)  # engine, status message, level
     hotkey = Signal()
     notice = Signal(str)  # translator backend events (rate limits, fallbacks)
+    update_checked = Signal(object, str, bool)  # Release | None, error message, user-initiated
+    update_progress = Signal(int, int)  # downloaded, total bytes
+    update_downloaded = Signal(object, str)  # installer Path | None, error message
 
 
 class MainWindow(QMainWindow):
@@ -54,6 +60,10 @@ class MainWindow(QMainWindow):
         self._bridge.ocr_ready.connect(self._on_ocr_ready)
         self._bridge.hotkey.connect(self.take_snapshot)
         self._bridge.notice.connect(lambda m: self.chat.add_system(m, "warn"))
+        self._bridge.update_checked.connect(self._on_update_checked)
+        self._bridge.update_progress.connect(self._on_update_progress)
+        self._bridge.update_downloaded.connect(self._on_update_downloaded)
+        self._update_busy = False
 
         self._build_ui()
         self.refresh_windows(select_title=settings.last_window_title)
@@ -71,6 +81,7 @@ class MainWindow(QMainWindow):
 
         self.chat.add_system("Preparing OCR engine and checking for a GPU…")
         threading.Thread(target=self._init_ocr, name="ocr-init", daemon=True).start()
+        QTimer.singleShot(3000, lambda: self.check_for_updates(user_initiated=False))  # once per launch
 
     # ------------------------------------------------------------ UI
 
@@ -176,6 +187,15 @@ class MainWindow(QMainWindow):
         self.status = QStatusBar()
         self.gpu_label = QLabel("Detecting GPU…")
         self.status.addPermanentWidget(self.gpu_label)
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setFrameShadow(QFrame.Shadow.Sunken)
+        self.status.addPermanentWidget(sep)
+        self.update_btn = QPushButton("Check for updates")
+        self.update_btn.setFlat(True)
+        self.update_btn.setToolTip(f"LiveLang {__version__}")
+        self.update_btn.clicked.connect(lambda: self.check_for_updates(user_initiated=True))
+        self.status.addPermanentWidget(self.update_btn)
         self.setStatusBar(self.status)
 
         esc = QAction(self, shortcut=QKeySequence(Qt.Key.Key_Escape), triggered=self._resume_live)
@@ -398,6 +418,81 @@ class MainWindow(QMainWindow):
         if self.preview.frozen:
             self.preview.unfreeze()
             self.resume_btn.hide()
+
+    # ------------------------------------------------------------ updates
+    def check_for_updates(self, user_initiated: bool) -> None:
+        if self._update_busy:
+            return
+        self._update_busy = True
+        self.update_btn.setEnabled(False)
+        if user_initiated:
+            self.status.showMessage("Checking for updates…", 4000)
+
+        def run() -> None:
+            try:
+                rel, err = updater.fetch_latest(), ""
+            except RuntimeError as ex:
+                rel, err = None, str(ex)
+            self._bridge.update_checked.emit(rel, err, user_initiated)
+
+        threading.Thread(target=run, name="update-check", daemon=True).start()
+
+    def _on_update_checked(self, rel, err: str, user_initiated: bool) -> None:
+        self._update_busy = False
+        self.update_btn.setEnabled(True)
+        if rel is None:
+            if user_initiated:
+                QMessageBox.warning(self, "Check for updates", err)
+            return  # the automatic check at startup stays silent
+        if not updater.is_newer(rel.version):
+            if user_initiated:
+                QMessageBox.information(self, "Check for updates", f"You're up to date (LiveLang {__version__}).")
+            return
+        self.update_btn.setText(f"Update available: v{rel.version}")
+        notes = rel.notes.strip()[:600]
+        box = QMessageBox(self)
+        box.setWindowTitle("Update available")
+        box.setText(f"LiveLang v{rel.version} is available (you have v{__version__}).")
+        box.setInformativeText(notes or "")
+        if updater.is_frozen() and rel.asset_url:
+            install = box.addButton("Download and install", QMessageBox.ButtonRole.AcceptRole)
+        else:
+            install = box.addButton("Open release page", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not install:
+            return
+        if not (updater.is_frozen() and rel.asset_url):
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            QDesktopServices.openUrl(QUrl(rel.page_url))
+            return
+        self._update_busy = True
+        self.update_btn.setEnabled(False)
+
+        def run() -> None:
+            try:
+                path = updater.download(rel, self._bridge.update_progress.emit, threading.Event())
+                self._bridge.update_downloaded.emit(path, "")
+            except RuntimeError as ex:
+                self._bridge.update_downloaded.emit(None, str(ex))
+
+        threading.Thread(target=run, name="update-download", daemon=True).start()
+
+    def _on_update_progress(self, done: int, total: int) -> None:
+        mb = f"{done >> 20} / {total >> 20} MB" if total else f"{done >> 20} MB"
+        self.status.showMessage(f"Downloading update… {mb}")
+
+    def _on_update_downloaded(self, path, err: str) -> None:
+        self._update_busy = False
+        self.update_btn.setEnabled(True)
+        if path is None:
+            QMessageBox.warning(self, "Update failed", err)
+            return
+        self.status.showMessage("Installing update…")
+        updater.launch_installer(path)
+        QApplication.quit()  # closeEvent saves settings/cache; the installer then replaces the files and relaunches
 
     def closeEvent(self, e) -> None:
         self.hotkey.close()
