@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__, cuda, gpu, updater
 from ..capture import WindowInfo, WindowSource, list_windows
-from ..config import CACHE_PATH, PREVIEW_FPS, DetectionTiming, Settings
+from ..config import CACHE_PATH, PREVIEW_FPS, PREVIEW_SHARPEN, DetectionTiming, Settings
 from ..hotkey import GlobalHotkey
 from ..ocr import RapidOcrEngine, benchmark_providers
 from ..pipeline import Pipeline
@@ -177,6 +177,7 @@ class MainWindow(QMainWindow):
 
         self.preview = PreviewWidget()
         self.preview.set_quality(self.settings.preview_quality)
+        self.preview.set_sharpen(PREVIEW_SHARPEN[self.settings.preview_sharpen])
         self.preview.region_selected.connect(self._apply_region)
         self.resume_btn = QPushButton("Resume live view")
         self.resume_btn.hide()
@@ -298,7 +299,8 @@ class MainWindow(QMainWindow):
     _PREVIEW_QUALITY = {  # key -> (label, explanation)
         "fast": ("Fast", "nearest pixel: lightest on the CPU, but fine details shimmer and text looks jagged"),
         "balanced": ("Balanced", "smooth (bilinear) filtering: good for most screens"),
-        "high": ("High quality", "area averaging: the most faithful image, no shimmering; about 3 ms of CPU per frame"),
+        "high": ("High quality", "area averaging (+ optional sharpening): the most faithful image, no shimmering; "
+                 "about 3 ms of CPU per frame"),
     }
 
     def _build_preview_section(self) -> CollapsibleSection:
@@ -344,6 +346,26 @@ class MainWindow(QMainWindow):
             w.setToolTip(q_tip)
         grid.addWidget(q_lbl, 1, 0)
         grid.addWidget(self.quality_combo, 1, 1)
+
+        sh_tip = (
+            "Shrinking the game to fit the preview always softens small text a little (fewer pixels to draw it).\n"
+            "Sharpening brings the edges back so text reads closer to the original.\n"
+            "• Off: plain scaled image.\n• Low / Medium: crisper text with no visible side effects.\n"
+            "• High: crispest, but you may notice thin light halos around edges.\n"
+            "Costs about 2 ms of CPU per frame. Only used with Image quality = High quality; the preview only.\n"
+            "Default: Medium."
+        )
+        self.sharpen_combo = QComboBox()
+        for key in PREVIEW_SHARPEN:
+            self.sharpen_combo.addItem(key.capitalize(), key)
+        self.sharpen_combo.setCurrentIndex(max(0, self.sharpen_combo.findData(self.settings.preview_sharpen)))
+        self.sharpen_combo.currentIndexChanged.connect(self._on_preview_sharpen_changed)
+        self.sharpen_lbl = QLabel("Sharpening")
+        for w in (self.sharpen_lbl, self.sharpen_combo):
+            w.setToolTip(sh_tip)
+        grid.addWidget(self.sharpen_lbl, 2, 0)
+        grid.addWidget(self.sharpen_combo, 2, 1)
+        self._sync_sharpen_enabled()
         sec.body_layout.addLayout(grid)
         return sec
 
@@ -359,6 +381,18 @@ class MainWindow(QMainWindow):
         self.settings.preview_quality = self.quality_combo.currentData()
         self.settings.save()
         self.preview.set_quality(self.settings.preview_quality)
+        self._sync_sharpen_enabled()
+
+    def _on_preview_sharpen_changed(self) -> None:
+        self.settings.preview_sharpen = self.sharpen_combo.currentData()
+        self.settings.save()
+        self.preview.set_sharpen(PREVIEW_SHARPEN[self.settings.preview_sharpen])
+
+    def _sync_sharpen_enabled(self) -> None:
+        """Sharpening only exists in the High quality path: grey it out otherwise (keeping the user's choice)."""
+        on = self.settings.preview_quality == "high"
+        self.sharpen_combo.setEnabled(on)
+        self.sharpen_lbl.setEnabled(on)
 
     # (field, label, suffix, tooltip) per mode; the defaults quoted in the tooltips are DetectionTiming's
     _TIMING_ROWS = {
