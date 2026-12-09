@@ -15,6 +15,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\LiveLang.exe
 WizardStyle=modern
+SetupIconFile=..\livelang\assets\icon.ico
 
 [Files]
 Source: "..\dist\LiveLang\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion

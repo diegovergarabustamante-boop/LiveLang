@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QIcon, QPalette
 from PySide6.QtWidgets import QApplication
 
 from .config import Settings
@@ -33,10 +34,26 @@ def _dark_palette() -> QPalette:
     return p
 
 
+ICON_PATH = Path(__file__).resolve().parent / "assets" / "icon.ico"
+
+
+def _set_app_user_model_id() -> None:
+    """Own taskbar identity: without it, running from source groups the window under python.exe's icon."""
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LiveLang.App")
+    except Exception:  # not Windows / very old Windows: the window icon still works
+        pass
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    _set_app_user_model_id()
     app = QApplication(sys.argv)
     app.setApplicationName("LiveLang")
+    if ICON_PATH.exists():
+        app.setWindowIcon(QIcon(str(ICON_PATH)))  # title bar, taskbar, Alt+Tab and every dialog
     app.setStyle("Fusion")
     app.setPalette(_dark_palette())
     win = MainWindow(Settings.load())
