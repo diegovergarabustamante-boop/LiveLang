@@ -8,6 +8,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath,
 from PySide6.QtWidgets import QWidget
 
 from ..config import Region
+from . import theme
 
 
 class PreviewWidget(QWidget):
@@ -179,13 +180,25 @@ class PreviewWidget(QWidget):
 
     # ------------------------------------------------------------ painting
 
+    def _paint_placeholder(self, p: QPainter) -> None:
+        """Empty state: a faint neon frame with the hint text."""
+        r = QRectF(self.rect()).adjusted(24, 24, -24, -24)
+        p.setPen(QPen(theme.qcolor(theme.CYAN, 45), 1.5, Qt.PenStyle.DashLine))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(r, 14, 14)
+        f = QFont(theme.HEADING_FONT)
+        f.setPointSizeF(12)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
+        p.setFont(f)
+        p.setPen(QColor(theme.TEXT_MUTED))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, self.placeholder)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor("#0e0e10"))
+        p.fillRect(self.rect(), QColor(theme.SURFACE))
         if self._image is None:
-            p.setPen(QColor("#8a8a8f"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.placeholder)
+            self._paint_placeholder(p)
             return
         img_rect = self._image_rect()
         hq = self._hq_image(img_rect) if self.quality == "high" else None
@@ -199,8 +212,10 @@ class PreviewWidget(QWidget):
             shade.addRect(img_rect)
             inner = QPainterPath()
             inner.addRect(reg)
-            p.fillPath(shade.subtracted(inner), QColor(0, 0, 0, 110))
-            p.setPen(QPen(QColor("#ffffff"), 1.5, Qt.PenStyle.DashLine))
+            p.fillPath(shade.subtracted(inner), QColor(0, 0, 0, 120))
+            p.setPen(QPen(theme.qcolor(theme.CYAN, 60), 5))
+            p.drawRect(reg)
+            p.setPen(QPen(QColor(theme.CYAN), 1.5, Qt.PenStyle.DashLine))
             p.drawRect(reg)
 
         badge_font = QFont(self.font())
@@ -210,33 +225,38 @@ class PreviewWidget(QWidget):
         for box in self._boxes:
             color = QColor(box.color)
             r = self._to_widget(*box.rect).adjusted(-3, -3, 3, 3)
-            p.setPen(QPen(color, 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(r, 3, 3)
+            glow = QColor(color)
+            glow.setAlpha(70)
+            p.setPen(QPen(glow, 6))  # soft neon halo under the outline
+            p.drawRoundedRect(r, 4, 4)
+            p.setPen(QPen(color, 2))
+            p.drawRoundedRect(r, 4, 4)
             d = 18
             badge = QRectF(r.x() - d / 2, r.y() - d / 2, d, d)
             p.setBrush(QBrush(color))
-            p.setPen(QPen(QColor("#000000"), 1))
+            p.setPen(QPen(QColor(theme.BG), 1.5))
             p.drawEllipse(badge)
-            p.setPen(QColor("#000000"))
+            p.setPen(QColor(theme.BG))
             p.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(box.num))
 
         if self._selecting:
-            p.fillRect(img_rect, QColor(0, 0, 0, 90))
-            p.setPen(QColor("#ffffff"))
+            p.fillRect(img_rect, QColor(0, 0, 0, 110))
+            p.setPen(QColor(theme.CYAN))
             p.drawText(
                 img_rect.adjusted(0, 10, 0, 0),
                 Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                 "Drag to select the area to translate  ·  Esc / right-click to cancel",
             )
             if self._drag_start is not None and self._drag_now is not None:
-                p.setPen(QPen(QColor("#00E5FF"), 2))
-                p.setBrush(QColor(0, 229, 255, 40))
+                p.setPen(QPen(QColor(theme.CYAN), 2))
+                p.setBrush(theme.qcolor(theme.CYAN, 40))
                 p.drawRect(QRectF(self._drag_start, self._drag_now).normalized())
 
         if self._frozen:
-            p.setPen(QColor("#ffffff"))
-            p.setBrush(QColor(0, 0, 0, 170))
+            p.setPen(QPen(QColor(theme.MAGENTA), 1.2))
+            p.setBrush(theme.qcolor(theme.BG, 200))
             tag = QRectF(img_rect.right() - 150, img_rect.y() + 8, 142, 24)
-            p.drawRoundedRect(tag, 4, 4)
+            p.drawRoundedRect(tag, 6, 6)
+            p.setPen(QColor(theme.MAGENTA))
             p.drawText(tag, Qt.AlignmentFlag.AlignCenter, "SNAPSHOT (frozen)")

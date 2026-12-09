@@ -21,6 +21,7 @@ from .. import cuda, models
 from ..config import Settings
 from ..models import ModelSpec
 from ..translate import TranslationError
+from . import theme
 
 _INTRO = (
     "Offline models translate on your PC: no internet, no rate limits (the free online services block "
@@ -42,18 +43,26 @@ class _Card(QFrame):
     def __init__(self, spec: ModelSpec, dialog: "ModelsDialog"):
         super().__init__()
         self.spec, self.dialog = spec, dialog
-        self.setStyleSheet("_Card { background: #1b1b1f; border: 1px solid #2c2c32; border-radius: 8px; }")
+        self.setObjectName("modelCard")
+        self.setStyleSheet(
+            f"#modelCard {{ background: {theme.SURFACE}; border: 1px solid {theme.BORDER}; border-radius: 10px; }}"
+            f"#modelCard:hover {{ border-color: {theme.BORDER_HI}; }}"
+        )
         lay = QVBoxLayout(self)
-        title = QLabel(f"<b style='font-size:14px'>{spec.name}</b>")
+        title = QLabel(spec.name)
+        title.setStyleSheet(
+            f"color: {theme.CYAN}; font-family: '{theme.HEADING_FONT}'; font-size: 12pt; font-weight: 600;"
+            " letter-spacing: 1px;"
+        )
         size = f"{spec.size_mb / 1000:.1f} GB" if spec.size_mb >= 1000 else f"{spec.size_mb} MB"
         ram = f" · needs ~{spec.min_ram_gb} GB free RAM" if spec.min_ram_gb else ""
         meta = QLabel(f"{size}{ram} · {spec.languages} · {spec.license}")
-        meta.setStyleSheet("color: #8a8a8f; font-size: 11px;")
+        meta.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 8.5pt;")
         meta.setWordWrap(True)
         summary = QLabel(spec.summary)
         summary.setWordWrap(True)
-        pros = QLabel("".join(f"<div style='color:#7CFF4F'>＋ {p}</div>" for p in spec.pros))
-        cons = QLabel("".join(f"<div style='color:#ff9d6b'>－ {c}</div>" for c in spec.cons))
+        pros = QLabel("".join(f"<div style='color:{theme.LIME}'>＋ {p}</div>" for p in spec.pros))
+        cons = QLabel("".join(f"<div style='color:{theme.AMBER}'>－ {c}</div>" for c in spec.cons))
         for w in (pros, cons):
             w.setWordWrap(True)
             w.setTextFormat(Qt.TextFormat.RichText)
@@ -61,10 +70,12 @@ class _Card(QFrame):
         self.bar.setRange(0, 1000)
         self.bar.hide()
         self.status = QLabel("")
-        self.status.setStyleSheet("color: #8a8a8f; font-size: 11px;")
+        self.status.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 8.5pt;")
         self.action = QPushButton()
+        self.action.setProperty("variant", "accent")
         self.action.clicked.connect(self._on_action)
         self.delete_btn = QPushButton("Delete")
+        self.delete_btn.setProperty("variant", "danger")
         self.delete_btn.clicked.connect(self._on_delete)
         row = QHBoxLayout()
         row.addWidget(self.status, 1)
@@ -144,13 +155,16 @@ class ModelsDialog(QDialog):
         outer.addWidget(intro)
         self.gpu_box = QFrame()
         self.gpu_box.setObjectName("gpuBox")
-        self.gpu_box.setStyleSheet("#gpuBox { background: #1b1b1f; border: 1px solid #2c2c32; border-radius: 8px; }")
+        self.gpu_box.setStyleSheet(
+            f"#gpuBox {{ background: {theme.SURFACE}; border: 1px solid {theme.rgba(theme.LIME, 90)};"
+            " border-radius: 10px; }"
+        )
         gl = QHBoxLayout(self.gpu_box)
         col_t = QVBoxLayout()
         self.gpu_title = QLabel()
         self.gpu_title.setWordWrap(True)
         self.gpu_detail = QLabel()
-        self.gpu_detail.setStyleSheet("color: #8a8a8f; font-size: 11px;")
+        self.gpu_detail.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 8.5pt;")
         self.gpu_detail.setWordWrap(True)
         col_t.addWidget(self.gpu_title)
         col_t.addWidget(self.gpu_detail)
@@ -227,7 +241,7 @@ class ModelsDialog(QDialog):
         self._cuda = cuda.status()
         self._refresh_gpu_box()
         if error:
-            self.message.setText(f"<span style='color:#ff6b6b'>{error}</span>")
+            self.message.setText(f"<span style='color:{theme.RED}'>{error}</span>")
         elif self._cuda.ready:
             for c in self.cards:  # re-measure every installed model now that the GPU is usable
                 if models.is_installed(c.spec):
@@ -284,7 +298,7 @@ class ModelsDialog(QDialog):
     def _on_finished(self, model_id: str, error: str) -> None:
         self.downloads.pop(model_id, None)
         if error:
-            self.message.setText(f"<span style='color:#ff6b6b'>{error}</span>")
+            self.message.setText(f"<span style='color:{theme.RED}'>{error}</span>")
         else:
             if not self.settings.offline_model:  # first model installed: select it automatically
                 self.settings.offline_model = model_id

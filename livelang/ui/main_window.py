@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import threading
 
-from PySide6.QtCore import QByteArray, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -35,6 +35,8 @@ from ..pipeline import Pipeline
 from ..translate import LANGUAGES, TranslationCache, build_translator
 from .chat import ChatPanel, NoticeBoard
 from .collapsible import CollapsibleSection
+from . import effects, theme
+from .flags import flag_icon
 from .help import with_help
 from .models_dialog import ModelsDialog
 from .preview import PreviewWidget
@@ -119,14 +121,16 @@ class MainWindow(QMainWindow):
         self.clear_region_btn.clicked.connect(lambda: self._apply_region(None))
         self.src_combo, self.dst_combo = QComboBox(), QComboBox()
         for code, name in LANGUAGES.items():
-            self.src_combo.addItem(name, code)
+            self.src_combo.addItem(flag_icon(code), name, code)
             if code != "auto":
-                self.dst_combo.addItem(name, code)
+                self.dst_combo.addItem(flag_icon(code), name, code)
+        for combo in (self.src_combo, self.dst_combo):
+            combo.setIconSize(QSize(22, 15))
         self.src_combo.setCurrentIndex(max(0, self.src_combo.findData(self.settings.source_lang)))
         self.dst_combo.setCurrentIndex(max(0, self.dst_combo.findData(self.settings.target_lang)))
         self.src_combo.currentIndexChanged.connect(self._on_langs_changed)
         self.dst_combo.currentIndexChanged.connect(self._on_langs_changed)
-        self.models_btn = QPushButton("🌐 Translation models…")
+        self.models_btn = QPushButton("Translation models…")
         self.models_btn.clicked.connect(lambda: ModelsDialog(self.settings, self).exec())
 
         # Action bar above the game preview: modes on the left, Start centered over the game area,
@@ -147,7 +151,9 @@ class MainWindow(QMainWindow):
             btn.setChecked(key == current_mode)
             btn.setToolTip(tip)
             btn.setMinimumWidth(80)
-            btn.setStyleSheet("QPushButton:checked { background: #9147ff; border-color: #b184ff; font-weight: bold; }")
+            btn.setProperty("variant", "mode")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            effects.glow_on_hover(btn, theme.CYAN, 14)
             self.mode_group.addButton(btn)
             self.mode_buttons[key] = btn
             modes.addWidget(btn)
@@ -155,7 +161,10 @@ class MainWindow(QMainWindow):
         bar.addLayout(modes, 0, 0, Qt.AlignmentFlag.AlignLeft)
         self.start_btn = QPushButton("▶ Start")
         self.start_btn.setCheckable(True)
-        self.start_btn.setMinimumWidth(110)
+        self.start_btn.setMinimumWidth(130)
+        self.start_btn.setProperty("variant", "primary")
+        self.start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.start_pulse = effects.Pulse(self.start_btn, theme.MAGENTA)  # breathes while translating
         self.start_btn.toggled.connect(self._on_start_toggled)
         bar.addWidget(self.start_btn, 0, 1)
         self.snapshot_btn = QPushButton(f"📸 Translate this moment ({self.settings.snapshot_hotkey})")
@@ -164,11 +173,9 @@ class MainWindow(QMainWindow):
             "Freeze the current frame and run the most thorough reading on it. "
             "Handy for text that flashes by in battles. Works with the global hotkey, even while the game has focus."
         )
-        self.snapshot_btn.setStyleSheet(  # cyan outline: stands out from Start without shouting
-            "QPushButton { border: 1px solid #00b8cc; border-radius: 4px; padding: 4px 12px; }"
-            "QPushButton:hover { background: #0b3a40; border-color: #00E5FF; }"
-            "QPushButton:disabled { border-color: #33333a; }"
-        )
+        self.snapshot_btn.setProperty("variant", "accent")  # cyan: stands out from Start without shouting
+        self.snapshot_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        effects.glow_on_hover(self.snapshot_btn, theme.CYAN, 18)
         bar.addWidget(self.snapshot_btn, 0, 2, Qt.AlignmentFlag.AlignRight)
 
         self.preview = PreviewWidget()
@@ -176,6 +183,7 @@ class MainWindow(QMainWindow):
         self.preview.set_sharpen(PREVIEW_SHARPEN[self.settings.preview_sharpen])
         self.preview.region_selected.connect(self._apply_region)
         self.resume_btn = QPushButton("Resume live view")
+        self.resume_btn.setProperty("variant", "accent")
         self.resume_btn.hide()
         self.resume_btn.clicked.connect(self._resume_live)
         left = QWidget()
@@ -288,10 +296,13 @@ class MainWindow(QMainWindow):
         header = QGridLayout()
         header.setContentsMargins(0, 4, 0, 0)
         title = QLabel("TRANSLATIONS")
+        title.setObjectName("panelTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet("color: #efeff1; font-weight: bold; letter-spacing: 1px; padding: 4px;")
+        effects.text_glow(title)
         header.addWidget(title, 0, 0)
         clear = QToolButton(text="Clear")
+        clear.setProperty("variant", "ghost")
+        clear.setCursor(Qt.CursorShape.PointingHandCursor)
         clear.clicked.connect(self.chat.clear)
         clear.clicked.connect(self.notices.clear)
         clear.clicked.connect(lambda: setattr(self, "_last_batch", None))
@@ -318,20 +329,15 @@ class MainWindow(QMainWindow):
         self.status.addPermanentWidget(self.gpu_label)
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.VLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
+        sep.setFixedWidth(1)
+        sep.setStyleSheet(f"background: {theme.BORDER_HI}; border: none; margin: 4px 2px;")
         self.status.addPermanentWidget(sep)
         self.version_label = QLabel(f"v{__version__}")
         self.version_label.setToolTip("Installed LiveLang version")
         self.status.addPermanentWidget(self.version_label)
         self.update_btn = QPushButton("Check for updates")
         self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.update_btn.setStyleSheet(
-            "QPushButton { background: #26262c; border: 1px solid #4a4a52; border-radius: 4px; padding: 2px 12px; }"
-            "QPushButton:hover { background: #34343c; border-color: #9147ff; }"
-            "QPushButton:pressed { background: #9147ff; }"
-            "QPushButton:disabled { color: #6a6a70; border-color: #33333a; }"
-            "QPushButton[updateAvailable=\"true\"] { background: #9147ff; border-color: #b184ff; font-weight: bold; }"
-        )
+        self.update_btn.setProperty("variant", "ghost")
         self.update_btn.clicked.connect(lambda: self.check_for_updates(user_initiated=True))
         self.status.addPermanentWidget(self.update_btn)
         self.setStatusBar(self.status)
@@ -467,8 +473,8 @@ class MainWindow(QMainWindow):
         grid.setColumnStretch(0, 1)
         row = 0
         for mode, fields in self._TIMING_ROWS.items():
-            head = QLabel(mode)
-            head.setStyleSheet("color: #bf94ff; font-weight: bold; padding-top: 2px;")
+            head = QLabel(mode.upper())
+            head.setObjectName("groupTitle")
             grid.addWidget(head, row, 0, 1, 2)
             row += 1
             for name, label, suffix, tip in fields:
@@ -507,6 +513,7 @@ class MainWindow(QMainWindow):
     def _reset_button(help_text: str, slot) -> QWidget:
         """The same "Reset to defaults" button (with its "?") at the bottom of every Options section."""
         btn = QPushButton("Reset to defaults")
+        btn.setProperty("variant", "ghost")
         btn.clicked.connect(slot)
         return with_help(btn, help_text, stretch=False)
 
@@ -757,6 +764,10 @@ class MainWindow(QMainWindow):
         self.pipeline.translating = on
         self.start_btn.setText("■ Stop" if on else "▶ Start")
         if on:
+            self.start_pulse.start()
+        else:
+            self.start_pulse.stop()
+        if on:
             self.chat.add_separator(f"{MODES[self._mode()]} · {self.current.title}")
 
     def preview_region(self):
@@ -821,7 +832,7 @@ class MainWindow(QMainWindow):
             return
         self.update_btn.setText(f"Update available: v{rel.version}")
         self.update_btn.setProperty("updateAvailable", True)
-        self.update_btn.style().polish(self.update_btn)  # re-evaluate the stylesheet
+        theme.repolish(self.update_btn)  # re-evaluate the stylesheet
         notes = rel.notes.strip()[:600]
         box = QMessageBox(self)
         box.setWindowTitle("Update available")

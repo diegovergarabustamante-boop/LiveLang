@@ -4,6 +4,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
 from PySide6.QtWidgets import QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
+from . import effects, theme
+
 _QWIDGETSIZE_MAX = 16777215
 
 
@@ -15,7 +17,7 @@ class CollapsibleSection(QWidget):
     guide line on its left, so it reads as part of the parent instead of a separate top-level block.
     """
 
-    def __init__(self, title: str, parent: QWidget | None = None, duration_ms: int = 180, expanded: bool = True,
+    def __init__(self, title: str, parent: QWidget | None = None, duration_ms: int = theme.NORMAL_MS, expanded: bool = True,
                  sub: bool = False):
         super().__init__(parent)
         self._title = title
@@ -29,17 +31,20 @@ class CollapsibleSection(QWidget):
         if sub:
             self.header.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             self.header.setStyleSheet(
-                "QToolButton { color: #adadb8; font-weight: 600; letter-spacing: 1px; font-size: 8pt;"
-                " padding: 3px 6px 3px 2px; border: none; border-radius: 4px; background: transparent; }"
-                "QToolButton:hover { color: #efeff1; background: #26262c; }"
+                f"QToolButton {{ color: {theme.TEXT_MUTED}; font-family: '{theme.HEADING_FONT}'; font-weight: 600;"
+                " letter-spacing: 2px; font-size: 8pt; padding: 3px 8px 3px 2px; border: none; border-radius: 5px;"
+                " background: transparent; }"
+                f"QToolButton:hover {{ color: {theme.CYAN}; background: {theme.rgba(theme.CYAN, 22)}; }}"
             )
         else:
             self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             self.header.setStyleSheet(
-                "QToolButton { color: #efeff1; font-weight: bold; letter-spacing: 1px; padding: 4px; border: none;"
-                " border-radius: 4px; background: transparent; }"
-                "QToolButton:hover { background: #26262c; }"
+                f"QToolButton {{ color: {theme.CYAN}; font-family: '{theme.HEADING_FONT}'; font-weight: 600;"
+                " font-size: 11pt; letter-spacing: 3px; padding: 4px; border: none; border-radius: 6px;"
+                " background: transparent; }"
+                f"QToolButton:hover {{ background: {theme.rgba(theme.CYAN, 22)}; }}"
             )
+            effects.text_glow(self.header)
         self.header.toggled.connect(self.set_expanded)
 
         self.body = QWidget()
@@ -47,7 +52,9 @@ class CollapsibleSection(QWidget):
         if sub:
             self.body.setObjectName("subSectionBody")
             self.body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-            self.body.setStyleSheet("#subSectionBody { border-left: 2px solid #3a3a44; margin-left: 5px; }")
+            self.body.setStyleSheet(
+                f"#subSectionBody {{ border-left: 2px solid {theme.rgba(theme.CYAN, 70)}; margin-left: 5px; }}"
+            )
             self.body_layout.setContentsMargins(12, 2, 0, 8)
         else:
             self.body_layout.setContentsMargins(8, 2, 8, 6)

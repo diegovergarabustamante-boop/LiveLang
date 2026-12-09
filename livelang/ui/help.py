@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolTip, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+
+from . import effects, theme
 
 _STYLE = (
-    "QLabel { color: #adadb8; background: #2f2f36; border: 1px solid #4a4a52; border-radius: 8px;"
-    " font-size: 10px; font-weight: bold; }"
-    "QLabel:hover { color: #ffffff; background: #9147ff; border-color: #b184ff; }"
+    f"QLabel {{ color: {theme.TEXT_MUTED}; background: {theme.SURFACE_2}; border: 1px solid {theme.BORDER_HI};"
+    " border-radius: 8px; font-size: 10px; font-weight: bold; }"
+    f"QLabel:hover {{ color: {theme.BG}; background: {theme.CYAN}; border-color: {theme.CYAN}; }}"
 )
 
 
@@ -21,16 +23,21 @@ class HelpIcon(QLabel):
         self.setStyleSheet(_STYLE)
         self.setCursor(Qt.CursorShape.WhatsThisCursor)
         self.set_help(text)
+        effects.glow_on_hover(self, theme.CYAN, 12)
 
     def set_help(self, text: str) -> None:
         self.setToolTip(text)
 
     def _show(self) -> None:
-        QToolTip.showText(self.mapToGlobal(self.rect().bottomRight()), self.toolTip(), self)
+        effects.NeonToolTip.instance().show_for(self, self.toolTip(), self.mapToGlobal(self.rect().bottomRight()))
 
     def enterEvent(self, e) -> None:
         self._show()  # no hover delay: the user is pointing at it to read it
         super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        effects.NeonToolTip.instance().hide_for(self)
+        super().leaveEvent(e)
 
     def mousePressEvent(self, e) -> None:
         self._show()

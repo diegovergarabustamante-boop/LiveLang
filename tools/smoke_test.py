@@ -10,7 +10,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from livelang.__main__ import _dark_palette  # noqa: E402
+from livelang.ui import effects, theme  # noqa: E402
 from livelang.config import Settings  # noqa: E402
 from livelang.ui.main_window import MainWindow  # noqa: E402
 
@@ -27,8 +27,8 @@ args = ap.parse_args()
 Path(args.out).mkdir(parents=True, exist_ok=True)
 
 app = QApplication(sys.argv)
-app.setStyle("Fusion")
-app.setPalette(_dark_palette())
+theme.apply(app)
+effects.install(app)
 settings = Settings(mode=args.mode, source_lang=args.src, target_lang=args.dst, last_window_title=args.title)
 if args.region:
     r = tuple(float(v) for v in args.region.split(","))
