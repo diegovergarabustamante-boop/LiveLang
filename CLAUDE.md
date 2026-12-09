@@ -93,16 +93,25 @@ Run: `setup.bat` once, then `run.bat` (or `.venv\Scripts\python -m livelang`).
 | `livelang/capture.py` | window list (pywin32) + `WindowSource` (windows-capture/WGC), crops title bar via DWM frame bounds |
 | `livelang/change.py` | `StabilityDetector`: fires when region changed then settled; `max_wait_s` for battle |
 | `livelang/ocr.py` | `RapidOcrEngine`, provider benchmark, furigana drop, line grouping, script filter |
-| `livelang/translate.py` | `GoogleFreeTranslator` (translate.googleapis.com gtx, POST, batched by `\n`), `TranslationCache` |
+| `livelang/translate.py` | `GoogleFreeTranslator` (gtx, batched), `MyMemoryTranslator`, optional offline `ArgosTranslator`, `FallbackTranslator` (per-backend exponential cooldown; notices go to the chat), `TranslationCache` |
+| `livelang/filters.py` | Generic OCR filters: `StaticTextFilter` (buttons/HUD = same spot, similar text, many reads), profile `ignore_patterns`, single-glyph noise, fuzzy dedupe |
 | `livelang/pipeline.py` | background loop thread → Qt signals; batches translations per frame |
 | `livelang/hotkey.py` | global hotkey via `RegisterHotKey` in its own message-loop thread |
 | `livelang/ui/` | `main_window`, `preview` (frame + region + numbered boxes, region drag), `chat` |
-| `tools/` | `try_image.py` (OCR on files), `fake_game.py` (window cycling images), `smoke_test.py` (drives the real UI, saves screenshots), `probe_ocr.py` |
+| `tools/` | `video_test.py` (plays a video in real time through the real Pipeline), `probe_lines.py` (raw OCR lines of video frames), `try_image.py` (OCR on files), `fake_game.py` (window cycling images), `smoke_test.py` (drives the real UI, saves screenshots), `probe_ocr.py` |
 
 Settings/cache: `%APPDATA%\LiveLang\settings.json`, `translation_cache.json`.
 Test images: `RefImages/` (FGO JP screenshots).
 
 ### Findings worth remembering
+- **Google's free gtx endpoint rate-limits hard (HTTP 429, later a captcha redirect) in battle mode** (dozens of
+  distinct OCR strings per scene). Hence the `FallbackTranslator` chain. MyMemory works as backup (~5000 chars/day,
+  one request per text). The real fix is an offline model (Argos/CTranslate2); `argostranslate` normally pulls
+  `torch` via `stanza` (GBs) — install it with `--no-deps` plus `ctranslate2 sentencepiece minisbd`.
+- Story mode must not hardcode game UI words (SKIP/AUTO/LOG): `StaticTextFilter` learns buttons by behaviour;
+  app-specific leftovers go in the profile's `ignore_patterns` (edit settings.json; no UI yet).
+- Real gameplay recording (RefImages/*.mp4, git-ignored) tested with `tools/video_test.py`: story OCR ~0.2–0.4 s,
+  battle full-frame OCR ~0.4–1.4 s in the harness.
 - The default RapidOCR model (PP-OCRv6 `ch`, small) reads Japanese + Latin well; no need for the `japan` rec model so far.
 - **DirectML is ~5× faster than CPU** (full 1338×740 battle frame: ~300 ms vs ~1600 ms on RTX 4060)
   **but only after warm-up per input shape** — each new shape costs ~1 s. Hence the
