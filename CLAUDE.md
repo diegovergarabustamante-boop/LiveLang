@@ -105,7 +105,7 @@ Done today (all committed):
 5. **Re-run all 6 segments with Sugoi** and judge quality; only 0:35–1:40 was translated by Google before it blocked us, and 7:20–8:10 with OPUS/Sugoi.
 6. Chat UX for typewriter partials (update the previous message instead of adding a new one) and for offline model load time (first batch ≈ 2 s).
 7. Verify the CUDA install from a clean machine (only tested with a warm pip cache; ~555 MB real download), and behaviour when VRAM is short (OCR on DirectML + model on CUDA share the GPU).
-8. Decide how to ship dependencies (`ctranslate2`, `sentencepiece` are in requirements.txt; `setup.bat` untested with them).
+8. ~~Dependencies~~ done: requirements.txt pins the tested versions, uses `PySide6-Essentials` (no WebEngine); verified in a clean venv (728 MB, app starts). Still untested: a different PC.
 9. Open questions below (emulator, friend's GPU).
 
 ## Current implementation (v0.1)

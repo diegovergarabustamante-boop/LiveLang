@@ -1,10 +1,11 @@
-# Python 3.12 (3.13+ may lack wheels for some of these)
-PySide6>=6.7
-numpy
-opencv-python-headless
-rapidocr>=3.4
-onnxruntime-directml
-windows-capture>=1.4
-pywin32
-ctranslate2        # offline translation models (optional, downloaded from the app)
-sentencepiece
+# Python 3.12 required (3.13+ may lack wheels for some of these).
+# Versions are the ones tested together; loosen them only after testing.
+PySide6-Essentials==6.12.1   # LiveLang only uses QtCore/QtGui/QtWidgets (the full PySide6 adds ~300 MB of WebEngine)
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+rapidocr==3.10.1
+onnxruntime-directml==1.24.4  # GPU OCR on NVIDIA/AMD/Intel; falls back to CPU
+windows-capture==2.0.1
+pywin32==312
+ctranslate2==4.9.2            # offline translation models (downloaded from the app)
+sentencepiece==0.2.3
