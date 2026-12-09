@@ -1,0 +1,80 @@
+"""A titled section whose body folds away with a short height animation."""
+from __future__ import annotations
+
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
+from PySide6.QtWidgets import QSizePolicy, QToolButton, QVBoxLayout, QWidget
+
+_QWIDGETSIZE_MAX = 16777215
+
+
+class CollapsibleSection(QWidget):
+    """Clickable centered header (with a ▾/▸ chevron) above a body that expands/collapses.
+
+    Starts expanded. `body_layout` is where callers add their widgets.
+    """
+
+    def __init__(self, title: str, parent: QWidget | None = None, duration_ms: int = 180):
+        super().__init__(parent)
+        self._title = title
+        self._expanded = True
+
+        self.header = QToolButton()
+        self.header.setCheckable(True)
+        self.header.setChecked(True)
+        self.header.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.header.setStyleSheet(
+            "QToolButton { color: #efeff1; font-weight: bold; letter-spacing: 1px; padding: 4px; border: none;"
+            " border-radius: 4px; background: transparent; }"
+            "QToolButton:hover { background: #26262c; }"
+        )
+        self.header.toggled.connect(self.set_expanded)
+
+        self.body = QWidget()
+        self.body_layout = QVBoxLayout(self.body)
+        self.body_layout.setContentsMargins(8, 2, 8, 6)
+        self.body_layout.setSpacing(4)
+
+        self._anim = QPropertyAnimation(self.body, b"maximumHeight", self)
+        self._anim.setDuration(duration_ms)
+        self._anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._anim.finished.connect(self._on_anim_finished)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.header)
+        lay.addWidget(self.body)
+        self._refresh_header()
+
+    @property
+    def expanded(self) -> bool:
+        return self._expanded
+
+    def set_expanded(self, expanded: bool) -> None:
+        if expanded == self._expanded and not self._anim.state():
+            return
+        self._expanded = expanded
+        if self.header.isChecked() != expanded:
+            self.header.blockSignals(True)
+            self.header.setChecked(expanded)
+            self.header.blockSignals(False)
+        self._refresh_header()
+        full = self.body.sizeHint().height()
+        self._anim.stop()
+        self._anim.setStartValue(self.body.height() if self.body.isVisible() else 0)
+        self._anim.setEndValue(full if expanded else 0)
+        if expanded:
+            self.body.show()
+        self._anim.start()
+
+    def _on_anim_finished(self) -> None:
+        if self._expanded:
+            self.body.setMaximumHeight(_QWIDGETSIZE_MAX)  # let the body grow if options are added later
+        else:
+            self.body.hide()
+
+    def _refresh_header(self) -> None:
+        self.header.setText(f"{'▾' if self._expanded else '▸'}  {self._title}")
+        self.header.setToolTip("Click to collapse" if self._expanded else "Click to expand")
