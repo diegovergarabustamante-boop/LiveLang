@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSpinBox,
+    QSizePolicy,
     QSplitter,
     QStatusBar,
     QToolButton,
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, cuda, gpu, updater
+from .. import __version__, cuda, gpu, models, updater
 from ..capture import WindowInfo, WindowSource, list_windows
 from ..config import CACHE_PATH, PREVIEW_FPS, PREVIEW_SHARPEN, DetectionTiming, Settings
 from ..hotkey import GlobalHotkey
@@ -289,6 +290,15 @@ class MainWindow(QMainWindow):
             "Off: online services first, the offline model is the automatic backup when they fail or block us.\n"
             "Needs an offline model selected in Translation models… (greyed out until then)."
         )))
+        self.offline_pair_note = QLabel()
+        self.offline_pair_note.setWordWrap(True)
+        self.offline_pair_note.setStyleSheet(
+            f"color: {theme.AMBER}; font-size: 8.5pt; padding: 6px 8px; background: {theme.rgba(theme.AMBER, 16)};"
+            f" border: 1px solid {theme.rgba(theme.AMBER, 70)}; border-radius: 6px;"
+        )
+        self.offline_pair_note.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.offline_pair_note.hide()
+        translation.body_layout.addWidget(self.offline_pair_note)
         self._sync_prefer_offline()
         self.cuda_box = QCheckBox("Use GPU (CUDA) for offline translation")
         self.cuda_box.setChecked(self.settings.use_cuda)
@@ -580,6 +590,25 @@ class MainWindow(QMainWindow):
 
     def _sync_prefer_offline(self) -> None:
         self.prefer_offline_box.setEnabled(bool(self.settings.offline_model))
+        note = self._offline_pair_problem()
+        self.offline_pair_note.setText(note)
+        self.offline_pair_note.setVisible(bool(note))
+
+    def _offline_pair_problem(self) -> str:
+        """Explains why the selected offline model won't be used for the current languages ("" = it will)."""
+        spec = models.spec_by_id(self.settings.offline_model)
+        if spec is None or not models.is_installed(spec):
+            return ""
+        src, dst = self.settings.source_lang, self.settings.target_lang
+        if src == "auto":
+            return (f"⚠ Offline models need a source language: {spec.name} is not used while the source is "
+                    "Auto-detect. Pick the game's language instead.")
+        if spec.supports(src, dst):
+            return ""
+        pair = f"{LANGUAGES.get(src, src)} → {LANGUAGES.get(dst, dst)}"
+        fits = [s.name for s in models.CATALOG if s.supports(src, dst)]
+        hint = f" Models that can: {', '.join(fits)}." if fits else " No offline model covers it yet."
+        return f"⚠ {spec.name} can't do {pair}: online services are used instead (they may block heavy use).{hint}"
 
     def _on_prefer_offline_toggled(self, on: bool) -> None:
         self.settings.prefer_offline = on
@@ -800,6 +829,7 @@ class MainWindow(QMainWindow):
         self.settings.source_lang = self.src_combo.currentData()
         self.settings.target_lang = self.dst_combo.currentData()
         self.settings.save()
+        self._sync_prefer_offline()
         if self.pipeline:
             self.pipeline.source_lang = self.settings.source_lang
             self.pipeline.target_lang = self.settings.target_lang
