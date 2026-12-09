@@ -179,6 +179,21 @@ Test material: `RefImages/` (FGO JP screenshots + gameplay `.mp4`; local only, g
 - For source languages with their own script (ja/zh/ko/ru), text without that script is
   skipped (e.g. "NP" was being translated to "notario público").
 
+## Design ("neon gamer" theme)
+All look-and-feel lives in `livelang/ui/theme.py` (tokens + global stylesheet); motion in `livelang/ui/effects.py`;
+language flags in `livelang/ui/flags.py`. Rules for any new UI:
+- **Use the tokens**, never hard-coded hex colours: `BG`/`SURFACE`/`SURFACE_2`/`RAISED` backgrounds, `BORDER`/`BORDER_HI`,
+  `TEXT`/`TEXT_MUTED`/`TEXT_DIM`. Accents: **cyan = primary**, **magenta = secondary**, lime = ok, amber = warning,
+  red = error. Neon marks what is interactive or important, never large flat areas.
+- Buttons pick a look with `setProperty("variant", ...)`: `primary` (Start), `mode`, `accent`, `ghost`, `danger`.
+  Avoid per-widget stylesheets unless the colour is data (e.g. a box colour).
+- Headings: Bahnschrift, capitals, letter-spaced (`panelTitle`, `groupTitle` object names). Body: Segoe UI.
+- Motion is subtle and quick (`FAST_MS` 130, `NORMAL_MS` 200): fades, glows. Tooltips are the animated `NeonToolTip`
+  (installed app-wide); hover glow via `effects.glow_on_hover`; chat items `effects.fade_in`; Start pulses while running.
+  Graphics effects are removed when idle (crisp text, no offscreen cost).
+- Every option in Options gets a "?" (`help.with_help`) instead of a tooltip on the control.
+- The box palette (`pipeline.PALETTE`) is separate: it must stay distinct from common game UI colours.
+
 ## Constraints
 - Screen-reading only: **never** read or modify game memory or hook into the game process
   (avoids anti-cheat / ToS issues).
