@@ -143,6 +143,13 @@ class ChatPanel(QScrollArea):
         lbl.setStyleSheet("color: #bf94ff; font-size: 11px; font-weight: bold; padding: 6px 0 2px 0;")
         self._append(lbl)
 
+    def add_batch_marker(self, batch: int) -> None:
+        """Thin numbered divider before the first message of a frame, so groups 1…n are easy to tell apart."""
+        lbl = QLabel(f"── Batch {batch} ──  <span style='color:#45454b'>{time.strftime('%H:%M:%S')}</span>")
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl.setStyleSheet("color: #6c6c73; font-size: 10px; padding: 6px 0 0 0;")
+        self._append(lbl)
+
     def add_system(self, text: str, level: str = "info") -> None:
         color = {"info": "#adadb8", "warn": "#ffb86b", "ok": "#7CFF4F"}.get(level, "#adadb8")
         lbl = QLabel(text)

@@ -77,6 +77,7 @@ class MainWindow(QMainWindow):
         self._bridge.update_progress.connect(self._on_update_progress)
         self._bridge.update_downloaded.connect(self._on_update_downloaded)
         self._update_busy = False
+        self._last_batch: int | None = None  # batch whose divider is already in the chat
 
         self._build_ui()
         self.refresh_windows(select_title=settings.last_window_title)
@@ -243,6 +244,7 @@ class MainWindow(QMainWindow):
         clear = QToolButton(text="Clear")
         clear.clicked.connect(self.chat.clear)
         clear.clicked.connect(self.notices.clear)
+        clear.clicked.connect(lambda: setattr(self, "_last_batch", None))
         header.addWidget(clear, 0, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         cv.addLayout(header)
         cv.addWidget(self.notices)
@@ -518,7 +520,8 @@ class MainWindow(QMainWindow):
 
     def _on_boxes(self, items, frozen_frame) -> None:
         if frozen_frame is not None:
-            self.chat.add_separator(f"📸 Snapshot — {len(items)} text(s)")
+            tag = f" · batch {items[0].batch}" if items else ""
+            self.chat.add_separator(f"📸 Snapshot{tag} — {len(items)} text(s)")
             self.preview.freeze(frozen_frame, items)
             self.resume_btn.setText("Resume live view (Esc)")
             self.resume_btn.show()
@@ -526,6 +529,10 @@ class MainWindow(QMainWindow):
             self.preview.set_boxes(items)
 
     def _on_message(self, item, pinned: bool) -> None:
+        if item.batch != self._last_batch:
+            self._last_batch = item.batch
+            if not pinned:  # snapshots already get their own (numbered) separator
+                self.chat.add_batch_marker(item.batch)
         self.chat.add_message(item.msg_id, item.num, item.color, item.text, pinned)
 
     def _resume_live(self) -> None:
