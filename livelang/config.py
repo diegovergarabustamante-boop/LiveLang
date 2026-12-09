@@ -24,6 +24,10 @@ class Profile:
     ignore_patterns: list[str] = field(default_factory=list)
 
 
+PREVIEW_FPS = (15, 30, 60)
+PREVIEW_QUALITY = ("fast", "balanced", "high")
+
+
 @dataclass
 class DetectionTiming:
     """When LiveLang reads the screen. Defaults are the values tuned on real gameplay."""
@@ -68,6 +72,8 @@ class Settings:
     prefer_offline: bool = False  # try the offline model before the online services
     reading_order_numbers: bool = True  # number boxes top→bottom, then left→right
     timing: DetectionTiming = field(default_factory=DetectionTiming)
+    preview_fps: int = 30  # 15 | 30 | 60: capture + preview rate (can't exceed the game's own frame rate)
+    preview_quality: str = "high"  # fast | balanced | high: how the frame is scaled into the preview
     use_cuda: bool = True  # allow the NVIDIA GPU (CUDA) for offline translation; off = always the CPU
     last_window_title: str = ""
     ocr_provider: str = ""  # cached benchmark winner, "" = not decided yet
@@ -89,6 +95,10 @@ class Settings:
         }
         timing = DetectionTiming.from_dict(data.pop("timing", None) or {})
         known = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+        if known.get("preview_fps") not in PREVIEW_FPS:
+            known.pop("preview_fps", None)
+        if known.get("preview_quality") not in PREVIEW_QUALITY:
+            known.pop("preview_quality", None)
         return cls(**known, profiles=profiles, timing=timing)
 
     def save(self) -> None:

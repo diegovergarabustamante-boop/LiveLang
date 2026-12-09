@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__, cuda, gpu, updater
 from ..capture import WindowInfo, WindowSource, list_windows
-from ..config import CACHE_PATH, DetectionTiming, Settings
+from ..config import CACHE_PATH, PREVIEW_FPS, DetectionTiming, Settings
 from ..hotkey import GlobalHotkey
 from ..ocr import RapidOcrEngine, benchmark_providers
 from ..pipeline import Pipeline
@@ -176,6 +176,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.snapshot_btn, 0, 2, Qt.AlignmentFlag.AlignRight)
 
         self.preview = PreviewWidget()
+        self.preview.set_quality(self.settings.preview_quality)
         self.preview.region_selected.connect(self._apply_region)
         self.resume_btn = QPushButton("Resume live view")
         self.resume_btn.hide()
@@ -234,6 +235,7 @@ class MainWindow(QMainWindow):
         )
         self.cuda_box.toggled.connect(self._on_cuda_toggled)
         self.options.body_layout.addWidget(self.cuda_box)
+        self.options.body_layout.addWidget(self._build_preview_section())
         self.options.body_layout.addWidget(self._build_timing_section())
         cv.addWidget(self.options)
 
@@ -292,6 +294,71 @@ class MainWindow(QMainWindow):
         esc = QAction(self, shortcut=QKeySequence(Qt.Key.Key_Escape), triggered=self._resume_live)
         self.addAction(esc)
         self._set_ready(False)
+
+    _PREVIEW_QUALITY = {  # key -> (label, explanation)
+        "fast": ("Fast", "nearest pixel: lightest on the CPU, but fine details shimmer and text looks jagged"),
+        "balanced": ("Balanced", "smooth (bilinear) filtering: good for most screens"),
+        "high": ("High quality", "area averaging: the most faithful image, no shimmering; about 3 ms of CPU per frame"),
+    }
+
+    def _build_preview_section(self) -> CollapsibleSection:
+        """How the live view of the game looks: frame rate and scaling quality."""
+        sec = CollapsibleSection("PREVIEW")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(0, 1)
+
+        fps_tip = (
+            "How many times per second the game view is refreshed.\n"
+            "Higher = smoother, but it can't go above the game's own frame rate (many games and emulators run at "
+            "30), and it costs more: each frame is copied from the GPU and converted (about 7 ms of one CPU core "
+            "per frame at 1858×934, so ~20 % of a core at 30 fps and ~40 % at 60).\n"
+            "Lower it if your PC lags. It only affects the preview: translations are not faster or slower.\n"
+            "Default: 30 fps."
+        )
+        self.fps_combo = QComboBox()
+        for fps in PREVIEW_FPS:
+            self.fps_combo.addItem(f"{fps} fps", fps)
+        self.fps_combo.setCurrentIndex(max(0, self.fps_combo.findData(self.settings.preview_fps)))
+        self.fps_combo.currentIndexChanged.connect(self._on_preview_fps_changed)
+        fps_lbl = QLabel("Frame rate")
+        for w in (fps_lbl, self.fps_combo):
+            w.setToolTip(fps_tip)
+        grid.addWidget(fps_lbl, 0, 0)
+        grid.addWidget(self.fps_combo, 0, 1)
+
+        q_tip = (
+            "How the game image is shrunk to fit the preview:\n"
+            + "\n".join(f"• {label}: {text}." for label, text in self._PREVIEW_QUALITY.values())
+            + "\nOnly the preview changes; the text recognition always reads the full-resolution frame.\n"
+            "Default: High quality."
+        )
+        self.quality_combo = QComboBox()
+        for key, (label, _text) in self._PREVIEW_QUALITY.items():
+            self.quality_combo.addItem(label, key)
+        self.quality_combo.setCurrentIndex(max(0, self.quality_combo.findData(self.settings.preview_quality)))
+        self.quality_combo.currentIndexChanged.connect(self._on_preview_quality_changed)
+        q_lbl = QLabel("Image quality")
+        for w in (q_lbl, self.quality_combo):
+            w.setToolTip(q_tip)
+        grid.addWidget(q_lbl, 1, 0)
+        grid.addWidget(self.quality_combo, 1, 1)
+        sec.body_layout.addLayout(grid)
+        return sec
+
+    def _on_preview_fps_changed(self) -> None:
+        self.settings.preview_fps = self.fps_combo.currentData()
+        self.settings.save()
+        if self.pipeline:
+            self.pipeline.preview_fps = self.settings.preview_fps
+            if self.current is not None:  # the capture rate is fixed when capture starts: restart it
+                self.pipeline.set_source(WindowSource(self.current.hwnd, max_fps=self.settings.preview_fps))
+
+    def _on_preview_quality_changed(self) -> None:
+        self.settings.preview_quality = self.quality_combo.currentData()
+        self.settings.save()
+        self.preview.set_quality(self.settings.preview_quality)
 
     # (field, label, suffix, tooltip) per mode; the defaults quoted in the tooltips are DetectionTiming's
     _TIMING_ROWS = {
@@ -469,6 +536,7 @@ class MainWindow(QMainWindow):
         self._on_langs_changed()
         self.pipeline.reading_order = self.settings.reading_order_numbers
         self.pipeline.timing = self.settings.timing
+        self.pipeline.preview_fps = self.settings.preview_fps
         self.pipeline.set_mode(self._mode())
         self.pipeline.start()
         if self.current:
@@ -520,7 +588,7 @@ class MainWindow(QMainWindow):
         self.preview.clear_frame(
             f"Capturing “{win.title}”…\n\nIf nothing shows up, make sure the window is not minimized."
         )
-        self.pipeline.set_source(WindowSource(win.hwnd))
+        self.pipeline.set_source(WindowSource(win.hwnd, max_fps=self.settings.preview_fps))
         self.status.showMessage(f"Capturing: {win.title}", 4000)
 
     # ------------------------------------------------------------ mode / region / languages
