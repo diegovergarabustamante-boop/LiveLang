@@ -173,10 +173,6 @@ class ModelsDialog(QDialog):
         self.gpu_btn.clicked.connect(self._on_gpu_button)
         gl.addWidget(self.gpu_btn)
         outer.addWidget(self.gpu_box)
-        self.prefer = QCheckBox("Prefer the offline model over online services (faster and unlimited, lower quality)")
-        self.prefer.setChecked(settings.prefer_offline)
-        self.prefer.toggled.connect(self._on_prefer)
-        outer.addWidget(self.prefer)
 
         inner = QWidget()
         col = QVBoxLayout(inner)
@@ -268,10 +264,6 @@ class ModelsDialog(QDialog):
         self.settings.offline_timings[model_id] = timings
         self.settings.save()
         self.refresh_all()
-
-    def _on_prefer(self, on: bool) -> None:
-        self.settings.prefer_offline = on
-        self.settings.save()
 
     def start_download(self, spec: ModelSpec) -> None:
         cancel = threading.Event()

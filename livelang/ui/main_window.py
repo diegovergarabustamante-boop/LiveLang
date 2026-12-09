@@ -131,7 +131,7 @@ class MainWindow(QMainWindow):
         self.src_combo.currentIndexChanged.connect(self._on_langs_changed)
         self.dst_combo.currentIndexChanged.connect(self._on_langs_changed)
         self.models_btn = QPushButton("Translation models…")
-        self.models_btn.clicked.connect(lambda: ModelsDialog(self.settings, self).exec())
+        self.models_btn.clicked.connect(self._open_models_dialog)
 
         # Action bar above the game preview: modes on the left, Start centered over the game area,
         # "Translate this moment" on the right. Equal stretch on both outer columns keeps Start centered.
@@ -242,6 +242,16 @@ class MainWindow(QMainWindow):
                                  "with no internet and no rate limits,\nand you choose which one to use. "
                                  "Without one, LiveLang uses free online services.", stretch=False), 1, 0, 1, 2)
         translation.body_layout.addLayout(grid)
+        self.prefer_offline_box = QCheckBox("Prefer the offline model over online services")
+        self.prefer_offline_box.setChecked(self.settings.prefer_offline)
+        self.prefer_offline_box.toggled.connect(self._on_prefer_offline_toggled)
+        translation.body_layout.addWidget(with_help(self.prefer_offline_box, (
+            "On: the offline model you selected in Translation models… translates first; the free online services\n"
+            "(Google, MyMemory) are only used if it fails. Faster and never rate-limited, but usually more literal.\n"
+            "Off: online services first, the offline model is the automatic backup when they fail or block us.\n"
+            "Needs an offline model selected in Translation models… (greyed out until then)."
+        )))
+        self._sync_prefer_offline()
         self.cuda_box = QCheckBox("Use GPU (CUDA) for offline translation")
         self.cuda_box.setChecked(self.settings.use_cuda)
         cuda_tip = (
@@ -264,8 +274,8 @@ class MainWindow(QMainWindow):
         self.show_original_box.toggled.connect(self._on_show_original_toggled)
         translation.body_layout.addWidget(with_help(self.show_original_box, show_original_tip))
         translation.body_layout.addWidget(self._reset_button(
-            "Restore the default languages (Japanese → English), turn the GPU (CUDA) option back on and show\n"
-            "the original text in the chat again.\n"
+            "Restore the default languages (Japanese → English), online services first, the GPU (CUDA) option\n"
+            "on and the original text shown in the chat.\n"
             "Downloaded models and the model chosen in Translation models… are kept.",
             self._reset_translation,
         ))
@@ -524,6 +534,18 @@ class MainWindow(QMainWindow):
         self.dst_combo.setCurrentIndex(max(0, self.dst_combo.findData(d.target_lang)))
         self.cuda_box.setChecked(d.use_cuda)
         self.show_original_box.setChecked(d.chat_show_original)
+        self.prefer_offline_box.setChecked(d.prefer_offline)
+
+    def _open_models_dialog(self) -> None:
+        ModelsDialog(self.settings, self).exec()
+        self._sync_prefer_offline()  # a model may have been selected or deleted
+
+    def _sync_prefer_offline(self) -> None:
+        self.prefer_offline_box.setEnabled(bool(self.settings.offline_model))
+
+    def _on_prefer_offline_toggled(self, on: bool) -> None:
+        self.settings.prefer_offline = on
+        self.settings.save()  # the translator reads it on every request
 
     def _on_show_original_toggled(self, on: bool) -> None:
         self.settings.chat_show_original = on
