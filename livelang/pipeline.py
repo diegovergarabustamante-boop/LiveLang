@@ -118,7 +118,7 @@ class Pipeline(QObject):
     def _make_detector(self) -> StabilityDetector:
         if self.mode == "battle":
             return StabilityDetector(settle_s=0.15, change_threshold=0.01, max_wait_s=1.0)
-        return StabilityDetector(settle_s=0.35)
+        return StabilityDetector(settle_s=0.55)  # typewriter text pauses at punctuation
 
     def _region_rect(self, frame: np.ndarray) -> tuple[int, int, int, int]:
         fh, fw = frame.shape[:2]

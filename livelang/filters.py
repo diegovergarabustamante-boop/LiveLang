@@ -13,29 +13,53 @@ from .ocr import TextLine
 
 
 class StaticTextFilter:
-    """Drops lines that keep showing up unchanged at the same position (buttons, HUD labels).
+    """Drops lines that keep showing up at the same position (buttons, HUD labels).
 
-    A dialogue line changes between reads while "SKIP", "AUTO" or a menu button never does.
-    A line becomes "static" once it was seen at the same spot in `after` consecutive reads;
-    it is released as soon as it disappears or changes.
+    A dialogue line changes between reads while a "skip" or "auto" button never does, even
+    if OCR flickers on it ("SKIP" / "SKIPW"). A line becomes "static" once similar text was
+    seen at the same spot in `after` reads; the streak survives `tolerance` missed reads and
+    is reset when different text takes the spot (a new speaker name, a new sentence).
     """
 
-    def __init__(self, after: int = 6, grid: int = 12):
+    def __init__(self, after: int = 5, tolerance: int = 4, similarity: float = 0.5):
         self.after = after
-        self.grid = grid
-        self._seen: dict[tuple[str, int, int], int] = {}
+        self.tolerance = tolerance
+        self.similarity = similarity
+        self._tracks: list[dict] = []
 
     def reset(self) -> None:
-        self._seen.clear()
+        self._tracks.clear()
 
-    def _key(self, l: TextLine) -> tuple[str, int, int]:
-        return "".join(l.text.split()), round(l.x / self.grid), round(l.y / self.grid)
+    @staticmethod
+    def _same_spot(t: dict, l: TextLine) -> bool:
+        tol = max(10, 0.2 * l.h)
+        return abs(t["x"] - l.x) <= tol and abs(t["y"] - l.y) <= tol and abs(t["w"] - l.w) <= max(20, 0.25 * l.w)
 
     def filter(self, lines: list[TextLine]) -> list[TextLine]:
-        keys = [self._key(l) for l in lines]
-        counts = {k: self._seen.get(k, 0) + 1 for k in keys}
-        self._seen = counts  # anything not present this time is forgotten
-        return [l for l, k in zip(lines, keys) if counts[k] < self.after]
+        matched: set[int] = set()
+        keep: list[TextLine] = []
+        for l in lines:
+            text = "".join(l.text.split())
+            track = next(
+                (
+                    t
+                    for t in self._tracks
+                    if id(t) not in matched and self._same_spot(t, l) and is_similar(t["text"], text, self.similarity)
+                ),
+                None,
+            )
+            if track is None:
+                track = {"count": 0}
+                self._tracks.append(track)
+            track.update(x=l.x, y=l.y, w=l.w, text=text, miss=0, count=track["count"] + 1)
+            matched.add(id(track))
+            if track["count"] < self.after:
+                keep.append(l)
+        for t in self._tracks:
+            if id(t) not in matched:
+                t["miss"] = t.get("miss", 0) + 1
+        self._tracks = [t for t in self._tracks if t.get("miss", 0) <= self.tolerance]
+        return keep
 
 
 def drop_ignored(lines: list[TextLine], patterns: list[re.Pattern]) -> list[TextLine]:
