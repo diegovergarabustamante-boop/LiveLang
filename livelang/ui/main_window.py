@@ -195,6 +195,14 @@ class MainWindow(QMainWindow):
         self.version_label.setToolTip("Installed LiveLang version")
         self.status.addPermanentWidget(self.version_label)
         self.update_btn = QPushButton("Check for updates")
+        self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_btn.setStyleSheet(
+            "QPushButton { background: #26262c; border: 1px solid #4a4a52; border-radius: 4px; padding: 2px 12px; }"
+            "QPushButton:hover { background: #34343c; border-color: #9147ff; }"
+            "QPushButton:pressed { background: #9147ff; }"
+            "QPushButton:disabled { color: #6a6a70; border-color: #33333a; }"
+            "QPushButton[updateAvailable=\"true\"] { background: #9147ff; border-color: #b184ff; font-weight: bold; }"
+        )
         self.update_btn.clicked.connect(lambda: self.check_for_updates(user_initiated=True))
         self.status.addPermanentWidget(self.update_btn)
         self.setStatusBar(self.status)
@@ -450,6 +458,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Check for updates", f"You're up to date (LiveLang {__version__}).")
             return
         self.update_btn.setText(f"Update available: v{rel.version}")
+        self.update_btn.setProperty("updateAvailable", True)
+        self.update_btn.style().polish(self.update_btn)  # re-evaluate the stylesheet
         notes = rel.notes.strip()[:600]
         box = QMessageBox(self)
         box.setWindowTitle("Update available")
