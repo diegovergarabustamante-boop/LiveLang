@@ -72,6 +72,7 @@ class Settings:
     offline_timings: dict[str, dict[str, float]] = field(default_factory=dict)  # model id -> {device: ms/line}
     prefer_offline: bool = False  # try the offline model before the online services
     reading_order_numbers: bool = True  # number boxes top→bottom, then left→right
+    chat_show_original: bool = True  # show the source text under each translation in the chat
     timing: DetectionTiming = field(default_factory=DetectionTiming)
     preview_fps: int = 30  # 15 | 30 | 60: capture + preview rate (can't exceed the game's own frame rate)
     preview_quality: str = "high"  # fast | balanced | high: how the frame is scaled into the preview

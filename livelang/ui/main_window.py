@@ -190,6 +190,7 @@ class MainWindow(QMainWindow):
         lv.addWidget(self.resume_btn)
 
         self.chat = ChatPanel()
+        self.chat.show_original = self.settings.chat_show_original
         self.notices = NoticeBoard()  # startup notes pinned above the chat, self-expiring
         chat_box = QWidget()
         cv = QVBoxLayout(chat_box)
@@ -241,8 +242,18 @@ class MainWindow(QMainWindow):
         )
         self.cuda_box.toggled.connect(self._on_cuda_toggled)
         translation.body_layout.addWidget(self.cuda_box)
+        self.show_original_box = QCheckBox("Show the original text under each translation")
+        self.show_original_box.setChecked(self.settings.chat_show_original)
+        self.show_original_box.setToolTip(
+            "Shows the text that was read from the game (small, grey) under each translation in the chat.\n"
+            "Turn it off for a cleaner chat: you can still see the original by hovering over a translation.\n"
+            "Applies to the messages already in the chat too."
+        )
+        self.show_original_box.toggled.connect(self._on_show_original_toggled)
+        translation.body_layout.addWidget(self.show_original_box)
         translation.body_layout.addWidget(self._reset_button(
-            "Restore the default languages (Japanese → English) and turn the GPU (CUDA) option back on.\n"
+            "Restore the default languages (Japanese → English), turn the GPU (CUDA) option back on and show\n"
+            "the original text in the chat again.\n"
             "Downloaded models and the model chosen in Translation models… are kept.",
             self._reset_translation,
         ))
@@ -513,6 +524,12 @@ class MainWindow(QMainWindow):
         self.src_combo.setCurrentIndex(max(0, self.src_combo.findData(d.source_lang)))
         self.dst_combo.setCurrentIndex(max(0, self.dst_combo.findData(d.target_lang)))
         self.cuda_box.setChecked(d.use_cuda)
+        self.show_original_box.setChecked(d.chat_show_original)
+
+    def _on_show_original_toggled(self, on: bool) -> None:
+        self.settings.chat_show_original = on
+        self.settings.save()
+        self.chat.set_show_original(on)
 
     def _reset_preview(self) -> None:
         d = Settings()
