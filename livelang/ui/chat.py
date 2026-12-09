@@ -11,7 +11,7 @@ MAX_MESSAGES = 400
 
 
 class _Message(QFrame):
-    def __init__(self, num: int, color: str, original: str, pinned: bool):
+    def __init__(self, num: int, color: str, original: str, pinned: bool, show_original: bool = True):
         super().__init__()
         self.setObjectName("msg")
         bg = "#1f1f2b" if pinned else "#18181b"
@@ -39,6 +39,12 @@ class _Message(QFrame):
         col.addWidget(self.translation)
         col.addWidget(self.original)
         row.addLayout(col, 1)
+        self.set_show_original(show_original)
+
+    def set_show_original(self, show: bool) -> None:
+        """Hidden, the original text is still one hover away (tooltip on the translation)."""
+        self.original.setVisible(show)
+        self.translation.setToolTip("" if show else self.original.text())
 
     def set_translation(self, text: str, error: bool) -> None:
         self.translation.setText(text)
@@ -103,6 +109,7 @@ class ChatPanel(QScrollArea):
         self._layout.addStretch(1)
         self.setWidget(inner)
         self._messages: dict[int, _Message] = {}
+        self.show_original = True
         self._widgets: list[QWidget] = []
         self.verticalScrollBar().rangeChanged.connect(self._on_range_changed)
         self._stick_to_bottom = True
@@ -128,9 +135,15 @@ class ChatPanel(QScrollArea):
             QTimer.singleShot(0, lambda: self.verticalScrollBar().setValue(self.verticalScrollBar().maximum()))
 
     def add_message(self, msg_id: int, num: int, color: str, original: str, pinned: bool = False) -> None:
-        m = _Message(num, color, original, pinned)
+        m = _Message(num, color, original, pinned, self.show_original)
         self._messages[msg_id] = m
         self._append(m)
+
+    def set_show_original(self, show: bool) -> None:
+        """Show/hide the original (source) text under every translation, existing messages included."""
+        self.show_original = show
+        for m in self._messages.values():
+            m.set_show_original(show)
 
     def set_translation(self, msg_id: int, text: str, error: bool = False) -> None:
         m = self._messages.get(msg_id)
