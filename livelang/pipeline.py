@@ -18,7 +18,7 @@ from .capture import WindowSource
 from .change import StabilityDetector
 from .config import Region
 from .filters import StaticTextFilter, compile_patterns, drop_ignored, drop_noise, is_similar
-from .ocr import OcrEngine, TextBlock, drop_furigana, group_lines, is_translatable, joiner_for
+from .ocr import OcrEngine, TextBlock, drop_furigana, group_lines, is_translatable, joiner_for, reading_order
 from .translate import TranslationCache, TranslationError, Translator, normalize, translate_many
 
 log = logging.getLogger(__name__)
@@ -58,6 +58,7 @@ class Pipeline(QObject):
         self.mode = "story"
         self.region: Region | None = None
         self.translating = False
+        self.reading_order = True  # number boxes top→bottom, left→right (otherwise OCR/grouping order)
         self.ignore_patterns: list = []  # compiled regexes from the profile (app-specific UI text)
 
         self._source: WindowSource | None = None
@@ -177,6 +178,8 @@ class Pipeline(QObject):
             for b in blocks:
                 b.joiner = joiner
         blocks = [b for b in blocks if is_translatable(b.text, self.source_lang)]
+        if self.reading_order:
+            blocks = reading_order(blocks)
 
         self.status.emit(f"OCR {ocr_ms:.0f} ms — {len(blocks)} text block(s)")
         if not blocks:

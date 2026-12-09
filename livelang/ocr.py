@@ -234,6 +234,26 @@ def group_lines(lines: list[TextLine]) -> list[TextBlock]:
     return blocks
 
 
+def reading_order(blocks: list[TextBlock]) -> list[TextBlock]:
+    """Sort blocks by height first (top row = first), then left→right within a row.
+
+    Blocks belong to the same row when they overlap vertically by at least half of the
+    smaller one's height, measured against the topmost block of that row (so a long chain
+    of slightly staggered blocks can't merge two distinct rows).
+    """
+    rows: list[list[TextBlock]] = []
+    for b in sorted(blocks, key=lambda b: (b.rect[1], b.rect[0])):
+        _, y, _, h = b.rect
+        if rows:
+            _, ry, _, rh = rows[-1][0].rect
+            overlap = min(y + h, ry + rh) - max(y, ry)
+            if overlap >= 0.5 * min(h, rh):
+                rows[-1].append(b)
+                continue
+        rows.append([b])
+    return [b for r in rows for b in sorted(r, key=lambda b: (b.rect[0], b.rect[1]))]
+
+
 _SCRIPT = {
     "ja": re.compile(r"[぀-ヿ㐀-鿿]"),
     "zh-CN": re.compile(r"[㐀-鿿]"),
