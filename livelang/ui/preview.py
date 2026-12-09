@@ -29,6 +29,9 @@ class PreviewWidget(QWidget):
         # How the game frame is scaled into the widget: "fast" (nearest pixel), "balanced" (bilinear)
         # or "high" (area-averaged downscale with OpenCV: most faithful, no shimmering on fine detail).
         self.quality = "high"
+        # Unsharp-mask strength applied after the "high" downscale (0 = off). Shrinking always softens small
+        # text a bit; a mild sharpen brings it back close to the original.
+        self.sharpen = 0.7
         self._frame_seq = 0  # bumps on every new frame, keys the high-quality cache
         self._hq_key: tuple | None = None
         self._hq: tuple[np.ndarray, QImage] | None = None
@@ -92,6 +95,11 @@ class PreviewWidget(QWidget):
         self._hq_key = self._hq = None
         self.update()
 
+    def set_sharpen(self, amount: float) -> None:
+        self.sharpen = amount
+        self._hq_key = self._hq = None
+        self.update()
+
     def _hq_image(self, rect: QRectF) -> QImage | None:
         """The frame downscaled to the exact on-screen pixel size with area averaging (cached per frame
         and size). None when the preview is as big as the frame or bigger: bilinear is better there."""
@@ -104,6 +112,9 @@ class PreviewWidget(QWidget):
         key = (self._frame_seq, tw, th)
         if self._hq_key != key:
             small = cv2.resize(self._array, (tw, th), interpolation=cv2.INTER_AREA)
+            if self.sharpen > 0:
+                blur = cv2.GaussianBlur(small, (0, 0), 1.0)
+                small = cv2.addWeighted(small, 1 + self.sharpen, blur, -self.sharpen, 0)
             img = QImage(small.data, tw, th, small.strides[0], QImage.Format.Format_BGR888)
             img.setDevicePixelRatio(dpr)
             self._hq, self._hq_key = (small, img), key  # keep `small` alive: the QImage uses its memory
