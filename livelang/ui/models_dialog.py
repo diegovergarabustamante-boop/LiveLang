@@ -92,6 +92,8 @@ class _Card(QFrame):
             t = self.dialog.settings.offline_timings.get(self.spec.id)
             if self.spec.id in self.dialog.tuning:
                 text += " · measuring CPU vs GPU speed…"
+            elif dev == "cuda" and not self.dialog.settings.use_cuda:
+                text += " · runs on CPU (GPU turned off in Options)"
             elif dev and t:
                 text += f" · runs on {'GPU' if dev == 'cuda' else 'CPU'}: " + ", ".join(
                     f"{'GPU' if d == 'cuda' else 'CPU'} {ms:.0f} ms/line" for d, ms in t.items()
@@ -196,6 +198,8 @@ class ModelsDialog(QDialog):
             if st.state in ("needs_libs", "ready")
             else ""
         )
+        if not self.settings.use_cuda:
+            self.gpu_detail.setText("GPU use is turned off in Options, so offline models run on the CPU.")
         installing = self._cuda_cancel is not None
         self.gpu_btn.setVisible(st.can_install or installing)
         self.gpu_btn.setText("Cancel" if installing else f"Install CUDA libraries (~{cuda.DOWNLOAD_MB} MB)")
@@ -230,8 +234,8 @@ class ModelsDialog(QDialog):
                     self.start_tune(c.spec)
 
     def start_tune(self, spec: ModelSpec) -> None:
-        if spec.id in self.tuning:
-            return
+        if spec.id in self.tuning or not self.settings.use_cuda:
+            return  # with the GPU turned off in Options, don't load it behind the user's back
         self.tuning.add(spec.id)
 
         def run() -> None:
