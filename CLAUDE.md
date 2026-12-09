@@ -133,7 +133,7 @@ Unsigned → SmartScreen warning. Not yet tested: running the installer itself, 
 
 Settings/cache: `%APPDATA%\LiveLang\settings.json`, `translation_cache.json`.
 Offline models: `%APPDATA%\LiveLang\models\<id>`; CUDA libs: `%APPDATA%\LiveLang\cuda`.
-Test material: `RefImages/` (FGO JP screenshots; the gameplay `.mp4` is git-ignored).
+Test material: `RefImages/` (FGO JP screenshots + gameplay `.mp4`; local only, git-ignored — copyrighted game content, never commit it).
 
 ### Findings worth remembering
 **Translation backends**

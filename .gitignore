@@ -2,6 +2,6 @@
 __pycache__/
 *.pyc
 out/
-RefImages/*.mp4
 build/
 dist/
+RefImages/
