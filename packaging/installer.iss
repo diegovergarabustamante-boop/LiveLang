@@ -1,7 +1,7 @@
 ; Inno Setup script. Compile with build.bat (or: iscc packaging\installer.iss).
 [Setup]
 AppName=LiveLang
-AppVersion=0.1.2
+AppVersion=0.1.3
 AppPublisher=LiveLang
 DefaultDirName={autopf}\LiveLang
 DefaultGroupName=LiveLang
