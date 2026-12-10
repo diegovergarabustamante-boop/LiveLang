@@ -4,8 +4,21 @@ Real-time screen OCR and translation for Windows. LiveLang captures a window you
 (or a region of it), reads the text on screen and shows the translation in a chat panel
 next to a live preview, in near real time.
 
-It was built for Japanese games running in an Android emulator, but nothing in it is
-game-specific: it works with any window and any language pair it has models for.
+It works with any window (apps, videos, documents, emulators or games) and any language
+pair it has models for.
+
+**Tech stack:** Python 3.12, PySide6 (Qt), OpenCV, RapidOCR on ONNX Runtime with DirectML
+(GPU or CPU), Windows Graphics Capture, CTranslate2 + Hugging Face models for offline
+translation, PyInstaller + Inno Setup installer, auto-update from GitHub Releases.
+
+![LiveLang translating a Japanese document in real time: numbered boxes on the preview, translations in the chat](docs/screenshot-translation.png)
+
+<details>
+<summary>Options panel</summary>
+
+![LiveLang options: capture, translation, preview and detection timing](docs/screenshot-options.png)
+
+</details>
 
 - **Free and local by default.** No paid APIs, no account. Online translation uses free
   public services; offline models run entirely on your PC.
@@ -23,15 +36,15 @@ game-specific: it works with any window and any language pair it has models for.
   - **Story** — watches a fixed region (e.g. a dialogue box) and waits until the text has
     finished appearing before reading it. Fast and accurate.
   - **Battle** — finds text anywhere in the region. Stylized text is harder; expect lower accuracy.
-  - **Snapshot — "Translate this moment"** — press **F9** (global hotkey, works while the
-    game has focus) to freeze the frame and run the most thorough pass on it.
+  - **Snapshot — "Translate this moment"** — press **F9** (global hotkey, works while another
+    app has focus) to freeze the frame and run the most thorough pass on it.
 - **GPU auto-detection.** OCR runs on any GPU (NVIDIA, AMD or Intel) through DirectML,
   with automatic CPU fallback. The app tells you which mode is active.
 - **Translation**
   - Online: Google (free endpoint) → MyMemory, with automatic fallback and cooldown when
     a service rate-limits.
   - Offline: download a model from **Translation models…** — Sugoi v4 (best for Japanese
-    games → English), OPUS-MT, NLLB, MADLAD-400. Optional NVIDIA GPU acceleration (CUDA
+    → English), OPUS-MT, NLLB, MADLAD-400. Optional NVIDIA GPU acceleration (CUDA
     libraries installed with one click; CPU vs GPU is benchmarked per model).
   - Translations are cached on disk, so repeated text is never translated twice.
 - **Noise filters** that learn static UI text (buttons, HUD), drop single-glyph OCR noise,
@@ -51,7 +64,7 @@ Requirements: Windows 10 (version 1903 or later) or Windows 11, 64-bit.
 
 ## Quick start
 
-1. Open the game or app you want to translate.
+1. Open the app or window you want to translate.
 2. In LiveLang, pick its window from the list.
 3. Choose the source and target languages and a mode (**Story** or **Battle**).
 4. Optional but recommended for Story mode: drag a region over the dialogue box.
@@ -120,11 +133,11 @@ backends can be added later.
 
 - Stylized text (outlined, coloured, effects) in Battle mode is read with ~50–80 % accuracy.
 - The free Google endpoint rate-limits quickly under heavy use; an offline model avoids that.
-- Game-specific terms are translated literally until glossary support lands.
+- Domain-specific terms (names, jargon) are translated literally until glossary support lands.
 
 ## Roadmap
 
-- Per-game profiles with a glossary editor
+- Per-app profiles with a glossary editor
 - Speaker name separated from dialogue in Story mode
 - Optional transparent overlay that draws translations over the original text
 - Optional paid backends (LLM translation, vision OCR)
