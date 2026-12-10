@@ -2,7 +2,8 @@
 
 Offline models need no internet and have no rate limits, which is what real-time use wants.
 They are downloaded on demand (a few hundred MB) into %APPDATA%/LiveLang/models/<id>/.
-Add a model by adding a `ModelSpec` to CATALOG; the UI is generated from it.
+Add a model by adding a `ModelSpec` to CATALOG; the UI is generated from it (one dialog page per
+source language, `ModelSpec.page`; many-language models go to the "Multilingual" page).
 """
 from __future__ import annotations
 
@@ -24,6 +25,12 @@ NLLB_CODES = {
     "ko": "kor_Hang", "fr": "fra_Latn", "de": "deu_Latn", "pt": "por_Latn", "ru": "rus_Cyrl",
 }
 
+# M2M100 uses plain ISO codes wrapped as "__xx__" tokens.
+M2M_CODES = {
+    "ja": "ja", "en": "en", "es": "es", "zh-CN": "zh", "zh-TW": "zh",
+    "ko": "ko", "fr": "fr", "de": "de", "pt": "pt", "ru": "ru",
+}
+
 MADLAD_CODES = {
     "ja": "ja", "en": "en", "es": "es", "zh-CN": "zh", "zh-TW": "zh_Hant",
     "ko": "ko", "fr": "fr", "de": "de", "pt": "pt", "ru": "ru",
@@ -34,7 +41,7 @@ MADLAD_CODES = {
 class ModelSpec:
     id: str
     name: str
-    family: str  # "marian" (one language pair) | "nllb" (many languages)
+    family: str  # "marian" | "sugoi" (one language pair) | "nllb" | "madlad" | "m2m100" (many languages)
     repo: str  # Hugging Face repo with the CTranslate2-converted files
     files: tuple[str, ...]
     size_mb: int
@@ -45,6 +52,15 @@ class ModelSpec:
     cons: tuple[str, ...] = field(default_factory=tuple)
     extra: tuple[tuple[str, str], ...] = ()  # (repo, file) pairs fetched from other repos
     min_ram_gb: int = 0  # shown as a warning for heavy models
+    recommended: bool = False  # highlighted in its page
+
+    @property
+    def page(self) -> str:
+        """Page (tab) of the models dialog: the source language, or "multi" for many-language models."""
+        if self.pairs is None:
+            return "multi"
+        src = self.pairs[0][0]
+        return "zh" if src.startswith("zh") else src
 
     def supports(self, src: str, dst: str) -> bool:
         if self.pairs is not None:
@@ -83,7 +99,7 @@ CATALOG: tuple[ModelSpec, ...] = (
         size_mb=156,
         pairs=(("zh-CN", "en"), ("zh-TW", "en")),
         license="Apache-2.0 (free for any use)",
-        summary="Same idea as the Japanese model, for Chinese → English.",
+        summary="Small, fast model for one language pair: Chinese (simplified or traditional) → English.",
         pros=("Small and fast", "Free license", "Works offline"),
         cons=("Only Chinese → English", "Literal, limited context"),
     ),
@@ -96,9 +112,40 @@ CATALOG: tuple[ModelSpec, ...] = (
         size_mb=156,
         pairs=(("ko", "en"),),
         license="Apache-2.0 (free for any use)",
-        summary="Same idea as the Japanese model, for Korean → English.",
+        summary="Small, fast model for Korean → English. The Big model below is clearly better if you can "
+        "spare ~850 MB.",
         pros=("Small and fast", "Free license", "Works offline"),
         cons=("Only Korean → English", "Literal, limited context"),
+    ),
+    ModelSpec(
+        id="opus-big-ko-en",
+        name="OPUS-MT Big Korean → English",
+        family="marian",
+        repo="eskara1398/opus-mt-tc-big-ko-en-ct2",  # ooeoeo's float16 conversion outputs only "⁇"
+        files=("model.bin", "config.json", "source_vocabulary.json", "target_vocabulary.json", "source.spm", "target.spm"),
+        size_mb=845,
+        pairs=(("ko", "en"),),
+        license="Apache-2.0 (free for any use)",
+        summary="The larger \"transformer-big\" OPUS-MT model for Korean → English. Natural, accurate lines "
+        "and UI labels; the best Korean → English choice here.",
+        pros=("Much better than the small Korean model and M2M100", "Still fast on CPU (~17 ms per line measured)", "Free license"),
+        cons=("Only Korean → English", "~850 MB download"),
+        recommended=True,
+    ),
+    ModelSpec(
+        id="opus-ko-es",
+        name="OPUS-MT Korean → Spanish",
+        family="marian",
+        repo="manancode/opus-mt-ko-es-ctranslate2-android",
+        files=_MARIAN_FILES,
+        size_mb=83,
+        pairs=(("ko", "es"),),
+        license="Apache-2.0 (free for any use)",
+        summary="Tiny direct Korean → Spanish model. Surprisingly good on everyday dialogue and menu text "
+        "for its size; the quickest way to read Korean games in Spanish.",
+        pros=("Tiny download, instant on CPU (~12 ms per line measured)", "Direct Korean → Spanish, no English in between", "Free license"),
+        cons=("Only Korean → Spanish", "Small model: can miss game jargon (e.g. \"skill\")"),
+        recommended=True,
     ),
     ModelSpec(
         id="nllb-600m",
@@ -130,6 +177,36 @@ CATALOG: tuple[ModelSpec, ...] = (
         "English quality you can run offline here; a big step up from OPUS-MT on dialogue.",
         pros=("Built for game/VN dialogue and slang", "Noticeably more natural than OPUS-MT", "Reasonable size (~1.1 GB)"),
         cons=("Only Japanese → English", "Slower than OPUS-MT on CPU", "Restrictive custom license"),
+        min_ram_gb=4,
+        recommended=True,
+    ),
+    ModelSpec(
+        id="m2m100-418m",
+        name="M2M100 418M",
+        family="m2m100",
+        repo="jncraton/m2m100_418M-ct2-int8",
+        files=("model.bin", "config.json", "shared_vocabulary.json", "sentencepiece.bpe.model"),
+        size_mb=495,
+        pairs=None,
+        license="MIT (free for any use)",
+        summary="Facebook's many-to-many model: translates directly between any two of the app's languages "
+        "(e.g. Korean → Spanish, Japanese → Spanish). Free license, light enough for real time.",
+        pros=("Direct between all the app's languages", "Free license (MIT), unlike NLLB", "Small for a multilingual model"),
+        cons=("Less accurate than NLLB 1.3B or MADLAD", "Literal with slang and game jargon"),
+    ),
+    ModelSpec(
+        id="m2m100-1.2b",
+        name="M2M100 1.2B",
+        family="m2m100",
+        repo="jncraton/m2m100_1.2B-ct2-int8",
+        files=("model.bin", "config.json", "shared_vocabulary.json", "sentencepiece.bpe.model"),
+        size_mb=1255,
+        pairs=None,
+        license="MIT (free for any use)",
+        summary="The bigger M2M100: same languages, better sentences. A free-license middle ground between "
+        "M2M100 418M and MADLAD-400 3B, good for Korean → Spanish dialogue.",
+        pros=("Better than M2M100 418M", "Free license (MIT)", "Direct between all the app's languages"),
+        cons=("~1.3 GB download", "Slower: fine for dialogue, heavy for busy battle screens on CPU"),
         min_ram_gb=4,
     ),
     ModelSpec(
@@ -325,7 +402,10 @@ class OfflineTranslator:
                 batch, beam_size=4, max_decoding_length=max(32, 4 * max(map(len, batch))), repetition_penalty=1.1
             )
             return [sp_tgt.decode(r.hypotheses[0]).strip() for r in res]
-        src_code, dst_code = NLLB_CODES[source], NLLB_CODES[target]
+        if spec.family == "m2m100":
+            src_code, dst_code = f"__{M2M_CODES[source]}__", f"__{M2M_CODES[target]}__"
+        else:
+            src_code, dst_code = NLLB_CODES[source], NLLB_CODES[target]
         batch = [[src_code] + sp_src.encode(t, out_type=str) + ["</s>"] for t in texts]
         res = tr.translate_batch(
             batch,

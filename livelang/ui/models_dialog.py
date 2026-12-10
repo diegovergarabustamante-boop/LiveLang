@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +29,15 @@ _INTRO = (
     "heavy real-time use), and your screen text never leaves the computer. The trade-off is quality: "
     "they are usually more literal than Google. Download one and select it; LiveLang uses it as the "
     "automatic backup when an online service fails, or first if you tick the option below."
+)
+
+# Pages of the dialog, in order: (page id from ModelSpec.page, tab title, one-line description).
+_PAGES = (
+    ("ja", "Japanese", "Models made for Japanese text."),
+    ("ko", "Korean", "Models made for Korean text."),
+    ("zh", "Chinese", "Models made for Chinese text (simplified and traditional)."),
+    ("multi", "Multilingual", "One model for many languages: translate directly between any of the app's "
+     "languages, e.g. Japanese → Spanish or Korean → Spanish, without going through English."),
 )
 
 
@@ -54,6 +64,15 @@ class _Card(QFrame):
             f"color: {theme.CYAN}; font-family: '{theme.HEADING_FONT}'; font-size: 12pt; font-weight: 600;"
             " letter-spacing: 1px;"
         )
+        head = QHBoxLayout()
+        head.addWidget(title, 1)
+        if spec.recommended:
+            badge = QLabel("RECOMMENDED")
+            badge.setStyleSheet(
+                f"color: {theme.MAGENTA}; border: 1px solid {theme.rgba(theme.MAGENTA, 140)}; border-radius: 5px;"
+                f" padding: 1px 6px; font-family: '{theme.HEADING_FONT}'; font-size: 7.5pt; letter-spacing: 1px;"
+            )
+            head.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
         size = f"{spec.size_mb / 1000:.1f} GB" if spec.size_mb >= 1000 else f"{spec.size_mb} MB"
         ram = f" · needs ~{spec.min_ram_gb} GB free RAM" if spec.min_ram_gb else ""
         meta = QLabel(f"{size}{ram} · {spec.languages} · {spec.license}")
@@ -81,7 +100,8 @@ class _Card(QFrame):
         row.addWidget(self.status, 1)
         row.addWidget(self.delete_btn)
         row.addWidget(self.action)
-        for w in (title, meta, summary, pros, cons, self.bar):
+        lay.addLayout(head)
+        for w in (meta, summary, pros, cons, self.bar):
             lay.addWidget(w)
         lay.addLayout(row)
         self.refresh()
@@ -174,21 +194,38 @@ class ModelsDialog(QDialog):
         gl.addWidget(self.gpu_btn)
         outer.addWidget(self.gpu_box)
 
-        inner = QWidget()
-        col = QVBoxLayout(inner)
-        self.cards = [_Card(spec, self) for spec in models.CATALOG]
-        for c in self.cards:
-            col.addWidget(c)
-        col.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(inner)
-        outer.addWidget(scroll, 1)
+        self.tabs = QTabWidget()
+        self.cards: list[_Card] = []
+        self._page_index: dict[str, int] = {}
+        for page, title, about in _PAGES:
+            specs = [s for s in models.CATALOG if s.page == page]
+            if not specs:
+                continue
+            inner = QWidget()
+            col = QVBoxLayout(inner)
+            note = QLabel(about)
+            note.setWordWrap(True)
+            note.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+            col.addWidget(note)
+            for spec in specs:
+                card = _Card(spec, self)
+                self.cards.append(card)
+                col.addWidget(card)
+            col.addStretch(1)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(inner)
+            self._page_index[page] = self.tabs.addTab(scroll, title)
+        src = settings.source_lang
+        start = "zh" if src.startswith("zh") else src
+        self.tabs.setCurrentIndex(self._page_index.get(start, self._page_index.get("multi", 0)))
+        outer.addWidget(self.tabs, 1)
         self.message = QLabel("")
         self.message.setWordWrap(True)
         outer.addWidget(self.message)
         self._cuda = cuda.status()
         self._refresh_gpu_box()
+        self.refresh_all()
         for c in self.cards:  # models installed earlier but never measured
             if models.is_installed(c.spec) and c.spec.id not in self.settings.offline_device:
                 self.start_tune(c.spec)
@@ -196,6 +233,15 @@ class ModelsDialog(QDialog):
     def refresh_all(self) -> None:
         for c in self.cards:
             c.refresh()
+        for page, title, _about in _PAGES:  # tab title shows what is installed / in use on each page
+            if page not in self._page_index:
+                continue
+            specs = [c.spec for c in self.cards if c.spec.page == page]
+            n = sum(models.is_installed(s) for s in specs)
+            in_use = any(s.id == self.settings.offline_model for s in specs)
+            self.tabs.setTabText(
+                self._page_index[page], ("● " if in_use else "") + title + (f" ({n} installed)" if n else "")
+            )
 
     # ------------------------------------------------------------ GPU (CUDA)
 

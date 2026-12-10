@@ -118,7 +118,7 @@ Run: `setup.bat` once, then `run.bat` (or `.venv\Scripts\python -m livelang`).
 | `livelang/change.py` | `StabilityDetector`: fires when region changed then settled; `max_wait_s` for battle |
 | `livelang/ocr.py` | `RapidOcrEngine`, provider benchmark, furigana drop, line grouping, script filter |
 | `livelang/translate.py` | `GoogleFreeTranslator` (gtx, batched), `MyMemoryTranslator`, `FallbackTranslator` (per-backend exponential cooldown; notices go to the chat), `TranslationCache` |
-| `livelang/models.py` | Catalog (`CATALOG` of `ModelSpec`) + downloader + `OfflineTranslator` for optional offline CTranslate2 models (OPUS-MT ja/zh/ko→en ~155 MB; **Sugoi v4 ja→en 1.1 GB, best for games**; NLLB 600M/1.3B/3.3B CC-BY-NC; MADLAD-400 3B Apache-2.0). `tune_device` benchmarks CPU vs GPU per model. Stored in `%APPDATA%\LiveLang\models` |
+| `livelang/models.py` | Catalog (`CATALOG` of `ModelSpec`) + downloader + `OfflineTranslator` for optional offline CTranslate2 models (OPUS-MT ja/zh/ko→en ~155 MB; **Sugoi v4 ja→en 1.1 GB, best for games**; OPUS-MT Big ko→en ~850 MB and ko→es 83 MB (both good); NLLB 600M/1.3B/3.3B CC-BY-NC; M2M100 418M/1.2B MIT; MADLAD-400 3B Apache-2.0). The models dialog has one page (tab) per source language + "Multilingual". `tune_device` benchmarks CPU vs GPU per model. Stored in `%APPDATA%\LiveLang\models` |
 | `livelang/cuda.py` | Detects NVIDIA GPU/driver, checks CTranslate2 CUDA support, one-click install of cuBLAS (pinned `nvidia-cublas-cu12==12.9.2.10`, ~555 MB) into `%APPDATA%\LiveLang\cuda` |
 | `livelang/filters.py` | Generic OCR filters: `StaticTextFilter` (buttons/HUD = same spot, similar text, many reads), profile `ignore_patterns`, single-glyph noise, fuzzy dedupe |
 | `livelang/pipeline.py` | background loop thread → Qt signals; batches translations per frame |
@@ -155,6 +155,9 @@ Test material: `RefImages/` (FGO JP screenshots + gameplay `.mp4`; local only, g
   without warming up, and never assume the GPU wins — benchmark per model (`models.tune_device`, only picks GPU if ≥20 % faster).
 - Marian (OPUS) models need an explicit `</s>` on the source tokens or they loop endlessly. NLLB needs the src language code
   prefix + `target_prefix`; MADLAD needs a `<2xx>` tag. HF repo `gaudi/opus-mt-en-es-ctranslate2` has no `model.bin` (unusable).
+- Korean (measured on CPU): OPUS-MT Big ko→en (`eskara1398/...-ct2`) is excellent at ~17 ms/line — the float16 conversion
+  `ooeoeo/opus-mt-tc-big-ko-en-ct2-float16` outputs only "⁇" (bad vocab), don't use it. OPUS-MT ko→es (83 MB) is surprisingly good.
+  M2M100 needs `__xx__` src token + `</s>` and `target_prefix [__yy__]` (same layout as NLLB); 418M ~65 ms, 1.2B ~140 ms/line, literal.
 - Model downloads are fast (~40 MB/s here); models live in `%APPDATA%\LiveLang\models` (≈9 GB if all are installed).
 
 **Real gameplay (tools/video_test.py)**

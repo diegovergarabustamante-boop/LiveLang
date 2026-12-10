@@ -258,6 +258,16 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px; }}
 QScrollBar::handle:horizontal {{ background: {BORDER_HI}; border-radius: 3px; min-width: 30px; }}
 
+QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 10px; background: {BG}; top: -1px; }}
+QTabBar {{ qproperty-drawBase: 0; }}
+QTabBar::tab {{
+    background: {SURFACE}; color: {TEXT_MUTED}; border: 1px solid {BORDER}; border-bottom: none;
+    border-top-left-radius: 7px; border-top-right-radius: 7px; padding: 6px 14px; margin-right: 3px;
+    font-family: "{HEADING_FONT}"; letter-spacing: 1px;
+}}
+QTabBar::tab:hover {{ color: {TEXT}; border-color: {BORDER_HI}; }}
+QTabBar::tab:selected {{ background: {SURFACE_2}; color: {CYAN}; border-color: {CYAN_DEEP}; }}
+
 QSplitter::handle {{ background: {BORDER}; margin: 6px 2px; border-radius: 1px; }}
 QSplitter::handle:horizontal {{ width: 3px; }}
 QSplitter::handle:hover {{ background: {CYAN}; }}
