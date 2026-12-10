@@ -606,7 +606,7 @@ class MainWindow(QMainWindow):
         if spec.supports(src, dst):
             return ""
         pair = f"{LANGUAGES.get(src, src)} → {LANGUAGES.get(dst, dst)}"
-        fits = [s.name for s in models.CATALOG if s.supports(src, dst)]
+        fits = [s.name for s in models.all_specs() if s.supports(src, dst)]
         hint = f" Models that can: {', '.join(fits)}." if fits else " No offline model covers it yet."
         return f"⚠ {spec.name} can't do {pair}: online services are used instead (they may block heavy use).{hint}"
 

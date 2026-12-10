@@ -7,8 +7,11 @@ source language, `ModelSpec.page`; many-language models go to the "Multilingual"
 """
 from __future__ import annotations
 
+import json
+import re
 import shutil
 import threading
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +21,7 @@ from .config import APP_DIR
 from .translate import TranslationError, UnsupportedPair
 
 MODELS_DIR = APP_DIR / "models"
+CUSTOM_PATH = APP_DIR / "custom_models.json"  # models the user added (Hugging Face repo or local folder)
 
 # NLLB language codes for the app's language list.
 NLLB_CODES = {
@@ -53,10 +57,15 @@ class ModelSpec:
     extra: tuple[tuple[str, str], ...] = ()  # (repo, file) pairs fetched from other repos
     min_ram_gb: int = 0  # shown as a warning for heavy models
     recommended: bool = False  # highlighted in its page
+    custom: bool = False  # added by the user (stored in custom_models.json)
+    local_path: str = ""  # custom model in a folder on this PC: used in place, never downloaded or deleted
 
     @property
     def page(self) -> str:
-        """Page (tab) of the models dialog: the source language, or "multi" for many-language models."""
+        """Page (tab) of the models dialog: the source language, "multi" for many-language models,
+        or "custom" for the ones the user added."""
+        if self.custom:
+            return "custom"
         if self.pairs is None:
             return "multi"
         src = self.pairs[0][0]
@@ -258,19 +267,224 @@ CATALOG: tuple[ModelSpec, ...] = (
 
 
 def spec_by_id(model_id: str) -> ModelSpec | None:
-    return next((m for m in CATALOG if m.id == model_id), None)
+    return next((m for m in all_specs() if m.id == model_id), None)
+
+
+def all_specs() -> list[ModelSpec]:
+    """The built-in catalog plus the models the user added."""
+    return [*CATALOG, *custom_specs()]
 
 
 def model_dir(spec: ModelSpec) -> Path:
-    return MODELS_DIR / spec.id
+    return Path(spec.local_path) if spec.local_path else MODELS_DIR / spec.id
 
 
 def is_installed(spec: ModelSpec) -> bool:
+    if spec.local_path:
+        return (model_dir(spec) / "model.bin").exists()
     return (model_dir(spec) / ".complete").exists()
 
 
 def delete(spec: ModelSpec) -> None:
-    shutil.rmtree(model_dir(spec), ignore_errors=True)
+    if not spec.local_path:  # never delete the user's own folder
+        shutil.rmtree(model_dir(spec), ignore_errors=True)
+
+
+# ------------------------------------------------------------------ custom (user-added) models
+
+# Model types a custom model can be. Pair families translate one language pair, the rest any pair.
+FAMILIES = {
+    "marian": "OPUS-MT / Marian — one language pair",
+    "nllb": "NLLB-200 — many languages",
+    "m2m100": "M2M100 — many languages",
+    "madlad": "MADLAD-400 — many languages",
+    "sugoi": "Sugoi — Japanese → English",
+}
+PAIR_FAMILIES = {"marian", "sugoi"}
+# Tokenizer files each family needs, besides model.bin + config.json + vocabulary.
+_FAMILY_FILES = {
+    "marian": ("source.spm", "target.spm"),
+    "sugoi": ("spm/spm.ja.nopretok.model", "spm/spm.en.nopretok.model"),
+    "madlad": ("spiece.model",),
+    "nllb": ("sentencepiece.bpe.model",),
+    "m2m100": ("sentencepiece.bpe.model",),
+}
+_NLLB_SPM = ("JustFrederik/nllb-200-distilled-600M-ct2-int8", "sentencepiece.bpe.model")  # same for every NLLB
+# OPUS-MT names use 2- or 3-letter codes: map them to the app's language codes.
+_OPUS_CODES = {
+    "ja": "ja", "jap": "ja", "jpn": "ja", "en": "en", "eng": "en", "es": "es", "spa": "es", "zh": "zh-CN",
+    "zho": "zh-CN", "ko": "ko", "kor": "ko", "fr": "fr", "fra": "fr", "de": "de", "deu": "de", "pt": "pt",
+    "por": "pt", "ru": "ru", "rus": "ru",
+}
+_custom_cache: list[ModelSpec] | None = None
+
+
+@dataclass
+class Inspection:
+    """What `inspect_source` found: enough to fill the "Add a model" form."""
+    source: str  # Hugging Face repo id ("owner/name") or a local folder
+    local: bool
+    files: dict[str, int]  # path -> size in bytes
+    family: str  # best guess, the user can change it
+    pair: tuple[str, str] | None  # guessed from the name for pair families
+    name: str
+
+    def files_for(self, family: str) -> tuple[str, ...]:
+        """The files to download for this family (only what the runtime needs, not PyTorch weights)."""
+        keep = ["model.bin", "config.json"]
+        keep += [f for f in self.files if "/" not in f and re.search(r"vocabulary\.(json|txt)$", f)]
+        keep += [f for f in _FAMILY_FILES[family] if f in self.files]
+        return tuple(dict.fromkeys(keep))
+
+    def missing_for(self, family: str) -> list[str]:
+        """Required files the source lacks (NLLB's tokenizer is fetched from another repo, so it never lacks)."""
+        need = ["model.bin", "config.json", *_FAMILY_FILES[family]]
+        if family == "nllb":
+            need.remove("sentencepiece.bpe.model")
+        missing = [f for f in need if f not in self.files]
+        if not any(re.search(r"vocabulary\.(json|txt)$", f) for f in self.files):
+            missing.append("*vocabulary.json")
+        return missing
+
+    def size_mb(self, family: str) -> int:
+        return max(1, round(sum(self.files.get(f, 0) for f in self.files_for(family)) / 1_000_000))
+
+
+def _parse_repo(text: str) -> str:
+    text = text.strip().rstrip("/")
+    m = re.match(r"^(?:https?://)?(?:www\.)?huggingface\.co/([^/\s]+/[^/\s]+)", text)
+    if m:
+        return m.group(1)
+    if re.fullmatch(r"[\w.-]+/[\w.-]+", text):
+        return text
+    raise TranslationError("Write a Hugging Face model as owner/name, or paste its link (https://huggingface.co/owner/name).")
+
+
+def _list_repo(repo: str) -> dict[str, int]:
+    url = f"https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "LiveLang"}), timeout=20) as r:
+            tree = json.load(r)
+    except urllib.error.HTTPError as ex:
+        if ex.code in (401, 404):
+            raise TranslationError(f"Hugging Face has no public model called \"{repo}\".") from ex
+        raise TranslationError(f"Hugging Face answered HTTP {ex.code}.") from ex
+    except Exception as ex:
+        raise TranslationError(f"Couldn't reach Hugging Face: {ex}") from ex
+    return {f["path"]: int(f.get("size") or 0) for f in tree if f.get("type") == "file"}
+
+
+def _list_folder(folder: Path) -> dict[str, int]:
+    if not folder.is_dir():
+        raise TranslationError(f"Folder not found: {folder}")
+    return {p.relative_to(folder).as_posix(): p.stat().st_size for p in folder.rglob("*") if p.is_file()}
+
+
+def _guess_family(files: dict[str, int], name: str, folder: Path | None) -> str:
+    low = name.lower()
+    if "spm/spm.ja.nopretok.model" in files:
+        return "sugoi"
+    if "source.spm" in files and "target.spm" in files:
+        return "marian"
+    if "spiece.model" in files or "madlad" in low:
+        return "madlad"
+    if "m2m" in low:
+        return "m2m100"
+    if folder is not None:  # NLLB and M2M100 share the tokenizer file: look at their language tokens
+        for vocab in ("shared_vocabulary.json", "shared_vocabulary.txt"):
+            if (folder / vocab).exists():
+                return "m2m100" if "__en__" in (folder / vocab).read_text("utf-8", "ignore") else "nllb"
+    return "nllb" if "nllb" in low or "sentencepiece.bpe.model" in files else "marian"
+
+
+def _guess_pair(name: str) -> tuple[str, str] | None:
+    if name.lower().find("sugoi") >= 0:
+        return ("ja", "en")
+    m = re.search(r"opus-mt-(?:tc-big-)?([a-z]{2,3})-([a-z]{2,3})(?![a-z])", name.lower())
+    if m and m.group(1) in _OPUS_CODES and m.group(2) in _OPUS_CODES:
+        return _OPUS_CODES[m.group(1)], _OPUS_CODES[m.group(2)]
+    return None
+
+
+def inspect_source(text: str, local: bool) -> Inspection:
+    """Look at a Hugging Face repo (or a local folder) and guess what kind of CTranslate2 model it holds.
+    Blocking (network). Raises TranslationError with a user-readable reason."""
+    if local:
+        folder = Path(text.strip().strip('"'))
+        files, source, name = _list_folder(folder), str(folder), folder.name
+    else:
+        folder, source = None, _parse_repo(text)
+        files, name = _list_repo(source), source.split("/")[1]
+    if "model.bin" not in files:
+        hint = "" if local else " Search Hugging Face for the model's name plus \"ctranslate2\" or \"ct2\"."
+        raise TranslationError(
+            "This is not a CTranslate2 model (there is no model.bin). LiveLang runs CTranslate2 models only;"
+            " most OPUS-MT, NLLB and M2M100 models can be converted with ct2-transformers-converter." + hint
+        )
+    family = _guess_family(files, name, folder)
+    return Inspection(source, local, files, family, _guess_pair(name) if family in PAIR_FAMILIES else None, name)
+
+
+def custom_specs() -> list[ModelSpec]:
+    global _custom_cache
+    if _custom_cache is None:
+        _custom_cache = []
+        try:
+            for d in json.loads(CUSTOM_PATH.read_text("utf-8")):
+                pairs = tuple(tuple(p) for p in d["pairs"]) if d.get("pairs") else None
+                _custom_cache.append(ModelSpec(
+                    id=d["id"], name=d["name"], family=d["family"], repo=d.get("repo", ""),
+                    files=tuple(d.get("files", ())), extra=tuple(tuple(e) for e in d.get("extra", ())),
+                    size_mb=int(d.get("size_mb", 0)), pairs=pairs, license="check the model's own page",
+                    summary=d.get("summary", ""), custom=True, local_path=d.get("local_path", ""),
+                ))
+        except FileNotFoundError:
+            pass
+        except Exception:
+            pass  # a broken file must not stop the app; the user can re-add their models
+    return list(_custom_cache)
+
+
+def _save_custom(specs: list[ModelSpec]) -> None:
+    global _custom_cache
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    data = [
+        {"id": s.id, "name": s.name, "family": s.family, "repo": s.repo, "files": list(s.files),
+         "extra": [list(e) for e in s.extra], "size_mb": s.size_mb,
+         "pairs": [list(p) for p in s.pairs] if s.pairs else None, "summary": s.summary, "local_path": s.local_path}
+        for s in specs
+    ]
+    CUSTOM_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
+    _custom_cache = list(specs)
+
+
+def add_custom(insp: Inspection, family: str, name: str, pair: tuple[str, str] | None) -> ModelSpec:
+    """Store a model the user added. `pair` is required for pair families (marian, sugoi)."""
+    if family in PAIR_FAMILIES and not pair:
+        raise TranslationError("Choose which language this model translates from and to.")
+    if missing := insp.missing_for(family):
+        raise TranslationError(f"This doesn't look like a {FAMILIES[family].split(' —')[0]} model: missing {', '.join(missing)}.")
+    slug = re.sub(r"[^a-z0-9]+", "-", (insp.name if insp.local else insp.source).lower()).strip("-")[-60:]
+    taken = {s.id for s in all_specs()}
+    mid, n = f"custom-{slug}", 2
+    while mid in taken:
+        mid, n = f"custom-{slug}-{n}", n + 1
+    extra = (_NLLB_SPM,) if family == "nllb" and "sentencepiece.bpe.model" not in insp.files else ()
+    where = f"the folder {insp.source}" if insp.local else f"huggingface.co/{insp.source}"
+    spec = ModelSpec(
+        id=mid, name=name.strip() or insp.name, family=family, repo="" if insp.local else insp.source,
+        files=insp.files_for(family), extra=extra, size_mb=insp.size_mb(family),
+        pairs=(tuple(pair),) if family in PAIR_FAMILIES else None, license="check the model's own page",
+        summary=f"Added by you from {where} ({FAMILIES[family].split(' —')[0]}).",
+        custom=True, local_path=insp.source if insp.local else "",
+    )
+    _save_custom([*custom_specs(), spec])
+    return spec
+
+
+def remove_custom(spec: ModelSpec) -> None:
+    delete(spec)
+    _save_custom([s for s in custom_specs() if s.id != spec.id])
 
 
 def download(spec: ModelSpec, progress: Callable[[float], None], cancel: threading.Event) -> None:
@@ -311,6 +525,28 @@ _SAMPLES = {
     "ko": ["남은 적 2체", "스킬 사용", "이 이벤트를 건너뛰시겠습니까?", "아, 네. ……벽에 손을 대고 뭘 하는 거죠?",
            "밤인데도 활기가 넘치는군요.", "우리의 유일한 희망은 그분이 깨어나지 않기를 비는 것뿐입니다.", "확인", "취소"],
 }
+
+
+_TEST_LINES = {
+    "ja": "このイベントをスキップしますか？", "ko": "이 이벤트를 건너뛰시겠습니까?", "zh-CN": "要跳过这个事件吗？",
+    "zh-TW": "要跳過這個事件嗎？", "en": "Do you want to skip this event?", "es": "¿Quieres saltarte este evento?",
+    "fr": "Voulez-vous passer cet événement ?", "de": "Möchtest du dieses Ereignis überspringen?",
+    "pt": "Quer pular este evento?", "ru": "Хотите пропустить это событие?",
+}
+
+
+def test_model(spec: ModelSpec, source: str = "ja", target: str = "en") -> tuple[str, str]:
+    """Load the model on the CPU and translate one line. Returns (input, output); raises on failure.
+    Used to check a model the user added before trusting it."""
+    if spec.pairs:
+        source, target = spec.pairs[0]
+    elif source == target or source not in NLLB_CODES or target not in NLLB_CODES:
+        source, target = "ja", "en"
+    line = _TEST_LINES.get(source, _TEST_LINES["en"])
+    out = OfflineTranslator.run(spec, OfflineTranslator.build(spec, "cpu"), [line], source, target)[0]
+    if not out.strip() or out.count("⁇") >= max(1, len(out) // 6):
+        raise TranslationError(f"the model loads but its output is garbage (\"{out[:40]}\"): wrong model type or tokenizer?")
+    return line, out
 
 
 def _device_compute(device: str, spec: ModelSpec) -> str:

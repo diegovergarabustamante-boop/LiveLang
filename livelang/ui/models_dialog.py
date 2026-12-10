@@ -6,10 +6,13 @@ import threading
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -21,8 +24,9 @@ from PySide6.QtWidgets import (
 from .. import cuda, models
 from ..config import Settings
 from ..models import ModelSpec
-from ..translate import TranslationError
+from ..translate import LANGUAGES, TranslationError
 from . import theme
+from .help import with_help
 
 _INTRO = (
     "Offline models translate on your PC: no internet, no rate limits (the free online services block "
@@ -38,6 +42,8 @@ _PAGES = (
     ("zh", "Chinese", "Models made for Chinese text (simplified and traditional)."),
     ("multi", "Multilingual", "One model for many languages: translate directly between any of the app's "
      "languages, e.g. Japanese → Spanish or Korean → Spanish, without going through English."),
+    ("custom", "Custom", "Any other model you want to try: add a CTranslate2 model from Hugging Face, or one "
+     "you converted yourself in a folder on this PC. LiveLang checks it with a test line once it is ready."),
 )
 
 
@@ -47,6 +53,8 @@ class _Signals(QObject):
     tuned = Signal(str, str, object)  # model id, best device, {device: ms/line}
     cuda_line = Signal(str)
     cuda_done = Signal(str)  # error ("" = ok)
+    tested = Signal(str, str, str)  # model name, test input, output or error
+    inspected = Signal(object, str)  # Inspection | None, error
 
 
 class _Card(QFrame):
@@ -93,7 +101,7 @@ class _Card(QFrame):
         self.action = QPushButton()
         self.action.setProperty("variant", "accent")
         self.action.clicked.connect(self._on_action)
-        self.delete_btn = QPushButton("Delete")
+        self.delete_btn = QPushButton("Remove" if spec.custom else "Delete")
         self.delete_btn.setProperty("variant", "danger")
         self.delete_btn.clicked.connect(self._on_delete)
         row = QHBoxLayout()
@@ -111,7 +119,7 @@ class _Card(QFrame):
         downloading = self.spec.id in self.dialog.downloads
         selected = self.dialog.settings.offline_model == self.spec.id
         self.bar.setVisible(downloading)
-        self.delete_btn.setVisible(installed and not downloading)
+        self.delete_btn.setVisible((installed or self.spec.custom) and not downloading)
         if downloading:
             self.action.setText("Cancel")
             self.status.setText("Downloading…")
@@ -130,6 +138,10 @@ class _Card(QFrame):
                     f"{'GPU' if d == 'cuda' else 'CPU'} {ms:.0f} ms/line" for d, ms in t.items()
                 )
             self.status.setText(text)
+        elif self.spec.local_path:  # the user's folder was moved or deleted: nothing to download
+            self.action.setText("Folder missing")
+            self.action.setEnabled(False)
+            self.status.setText(f"Not found: {self.spec.local_path}")
         else:
             self.action.setText(f"Download ({self.spec.size_mb / 1000:.1f} GB)" if self.spec.size_mb >= 1000 else f"Download ({self.spec.size_mb} MB)")
             self.action.setEnabled(True)
@@ -146,10 +158,15 @@ class _Card(QFrame):
             self.dialog.start_download(self.spec)
 
     def _on_delete(self) -> None:
-        models.delete(self.spec)
+        if self.spec.custom:
+            models.remove_custom(self.spec)  # files too, unless it lives in the user's own folder
+        else:
+            models.delete(self.spec)
         if self.dialog.settings.offline_model == self.spec.id:
             self.dialog.settings.offline_model = ""
             self.dialog.settings.save()
+        if self.spec.custom:
+            self.dialog.rebuild_custom_page()
         self.dialog.refresh_all()
 
 
@@ -168,6 +185,7 @@ class ModelsDialog(QDialog):
         self._sig.tuned.connect(self._on_tuned)
         self._sig.cuda_line.connect(lambda l: self.gpu_detail.setText(l[:110]))
         self._sig.cuda_done.connect(self._on_cuda_done)
+        self._sig.tested.connect(self._on_tested)
 
         outer = QVBoxLayout(self)
         intro = QLabel(_INTRO)
@@ -198,8 +216,8 @@ class ModelsDialog(QDialog):
         self.cards: list[_Card] = []
         self._page_index: dict[str, int] = {}
         for page, title, about in _PAGES:
-            specs = [s for s in models.CATALOG if s.page == page]
-            if not specs:
+            specs = [s for s in models.all_specs() if s.page == page]
+            if not specs and page != "custom":
                 continue
             inner = QWidget()
             col = QVBoxLayout(inner)
@@ -207,6 +225,15 @@ class ModelsDialog(QDialog):
             note.setWordWrap(True)
             note.setStyleSheet(f"color: {theme.TEXT_MUTED};")
             col.addWidget(note)
+            if page == "custom":
+                add = QPushButton("＋ Add a model…")
+                add.setProperty("variant", "primary")
+                add.clicked.connect(self._on_add_custom)
+                col.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
+                self._custom_col = col
+                self._custom_empty = QLabel("No custom models yet.")
+                self._custom_empty.setStyleSheet(f"color: {theme.TEXT_DIM}; padding: 12px;")
+                col.addWidget(self._custom_empty)
             for spec in specs:
                 card = _Card(spec, self)
                 self.cards.append(card)
@@ -233,6 +260,7 @@ class ModelsDialog(QDialog):
     def refresh_all(self) -> None:
         for c in self.cards:
             c.refresh()
+        self._custom_empty.setVisible(not any(c.spec.custom for c in self.cards))
         for page, title, _about in _PAGES:  # tab title shows what is installed / in use on each page
             if page not in self._page_index:
                 continue
@@ -241,6 +269,57 @@ class ModelsDialog(QDialog):
             in_use = any(s.id == self.settings.offline_model for s in specs)
             self.tabs.setTabText(
                 self._page_index[page], ("● " if in_use else "") + title + (f" ({n} installed)" if n else "")
+            )
+
+    # ------------------------------------------------------------ custom models
+
+    def rebuild_custom_page(self) -> None:
+        """Re-create the cards of the Custom page after a model was added or removed."""
+        for c in [c for c in self.cards if c.spec.custom]:
+            self.cards.remove(c)
+            c.setParent(None)
+            c.deleteLater()
+        stretch_at = self._custom_col.count() - 1  # cards go before the final stretch
+        for i, spec in enumerate(models.custom_specs()):
+            card = _Card(spec, self)
+            self.cards.append(card)
+            self._custom_col.insertWidget(stretch_at + i, card)
+        self.refresh_all()
+
+    def _on_add_custom(self) -> None:
+        dlg = AddModelDialog(self.settings, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted or dlg.spec is None:
+            return
+        spec = dlg.spec
+        self.rebuild_custom_page()
+        self.tabs.setCurrentIndex(self._page_index["custom"])
+        if spec.local_path:
+            self.start_test(spec)  # already on disk: check it right away
+        else:
+            self.start_download(spec)
+
+    def start_test(self, spec: ModelSpec) -> None:
+        self.message.setText(f"Testing {spec.name}…")
+        src, dst = self.settings.source_lang, self.settings.target_lang
+
+        def run() -> None:
+            try:
+                line, out = models.test_model(spec, src, dst)
+            except Exception as ex:
+                line, out = "", str(ex)
+            self._sig.tested.emit(spec.name, line, out)
+
+        threading.Thread(target=run, daemon=True, name=f"test-{spec.id}").start()
+
+    def _on_tested(self, name: str, line: str, out: str) -> None:
+        if line:
+            self.message.setText(
+                f"<span style='color:{theme.LIME}'>✓ {name} works.</span> Test: {line} → <b>{out}</b>"
+            )
+        else:
+            self.message.setText(
+                f"<span style='color:{theme.RED}'>✗ {name} doesn't work: {out}</span> "
+                "Check the model type (Remove it and add it again with another type)."
             )
 
     # ------------------------------------------------------------ GPU (CUDA)
@@ -343,6 +422,8 @@ class ModelsDialog(QDialog):
                 self.settings.save()
             spec = models.spec_by_id(model_id)
             if spec:
+                if spec.custom:
+                    self.start_test(spec)
                 self.start_tune(spec)
         self.refresh_all()
 
@@ -352,3 +433,193 @@ class ModelsDialog(QDialog):
         if self._cuda_cancel is not None:
             self._cuda_cancel.set()
         super().reject()
+
+
+class AddModelDialog(QDialog):
+    """Form to add any CTranslate2 model: Hugging Face repo or local folder → detected type → languages."""
+
+    def __init__(self, settings: Settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Add a translation model")
+        self.resize(560, 0)
+        self.settings = settings
+        self.spec: ModelSpec | None = None
+        self._insp: models.Inspection | None = None
+        self._sig = _Signals()
+        self._sig.inspected.connect(self._on_inspected)
+
+        lay = QVBoxLayout(self)
+        intro = QLabel(
+            "LiveLang runs <b>CTranslate2</b> models. On Hugging Face, search for a model's name plus "
+            "<i>ctranslate2</i> or <i>ct2</i> (e.g. <i>opus-mt-ja-es ctranslate2</i>) and paste its name or link."
+        )
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        self.where = QComboBox()
+        self.where.addItem("Hugging Face", False)
+        self.where.addItem("Folder on this PC", True)
+        self.where.currentIndexChanged.connect(self._on_where)
+        self.source = QLineEdit()
+        self.source.returnPressed.connect(self._on_check)
+        self.browse = QPushButton("Browse…")
+        self.browse.setProperty("variant", "ghost")
+        self.browse.clicked.connect(self._on_browse)
+        self.check = QPushButton("Check")
+        self.check.setProperty("variant", "accent")
+        self.check.clicked.connect(self._on_check)
+        row = QHBoxLayout()
+        row.addWidget(self.where)
+        row.addWidget(self.source, 1)
+        row.addWidget(self.browse)
+        row.addWidget(self.check)
+        lay.addLayout(row)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+
+        # Filled in after "Check".
+        self.form = QWidget()
+        fl = QVBoxLayout(self.form)
+        fl.setContentsMargins(0, 0, 0, 0)
+        self.name = QLineEdit()
+        self.family = QComboBox()
+        for fam, label in models.FAMILIES.items():
+            self.family.addItem(label, fam)
+        self.family.currentIndexChanged.connect(self._update_form)
+        self.src = QComboBox()
+        self.dst = QComboBox()
+        for code, label in LANGUAGES.items():
+            if code != "auto":
+                self.src.addItem(label, code)
+                self.dst.addItem(label, code)
+        self.pair_row = QWidget()
+        pr = QHBoxLayout(self.pair_row)
+        pr.setContentsMargins(0, 0, 0, 0)
+        pr.addWidget(QLabel("Translates"))
+        pr.addWidget(self.src, 1)
+        pr.addWidget(QLabel("→"))
+        pr.addWidget(self.dst, 1)
+        self.detail = QLabel("")
+        self.detail.setWordWrap(True)
+        self.detail.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 8.5pt;")
+        fl.addWidget(QLabel("Name"))
+        fl.addWidget(self.name)
+        fl.addWidget(with_help(QLabel("Model type"),
+            "Detected from the model's files and name. Change it if the test translation comes out wrong.\n"
+            "• OPUS-MT / Marian: one language pair (e.g. opus-mt-ja-es). Models that need a >>xxx<< target "
+            "token (several targets in one model) are not supported.\n"
+            "• NLLB-200, M2M100, MADLAD-400: one model for many languages.\n"
+            "• Sugoi: Japanese → English only."))
+        fl.addWidget(self.family)
+        fl.addWidget(self.pair_row)
+        fl.addWidget(self.detail)
+        self.form.hide()
+        lay.addWidget(self.form)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.setProperty("variant", "ghost")
+        cancel.clicked.connect(self.reject)
+        self.add = QPushButton("Add")
+        self.add.setProperty("variant", "primary")
+        self.add.setEnabled(False)
+        self.add.clicked.connect(self._on_add)
+        buttons.addWidget(cancel)
+        buttons.addWidget(self.add)
+        lay.addLayout(buttons)
+        self._on_where()
+
+    def _local(self) -> bool:
+        return bool(self.where.currentData())
+
+    def _on_where(self) -> None:
+        local = self._local()
+        self.browse.setVisible(local)
+        self.source.setPlaceholderText(
+            "Folder with model.bin, config.json, vocabulary…" if local
+            else "owner/name  or  https://huggingface.co/owner/name"
+        )
+        self._reset()
+
+    def _reset(self) -> None:
+        self._insp = None
+        self.form.hide()
+        self.add.setEnabled(False)
+        self.status.setText("")
+        self.adjustSize()
+
+    def _on_browse(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Folder of a CTranslate2 model")
+        if folder:
+            self.source.setText(folder)
+            self._on_check()
+
+    def _on_check(self) -> None:
+        text, local = self.source.text().strip(), self._local()
+        if not text:
+            return
+        self._reset()
+        self.check.setEnabled(False)
+        self.status.setText("Looking at the model…")
+
+        def run() -> None:
+            try:
+                self._sig.inspected.emit(models.inspect_source(text, local), "")
+            except TranslationError as ex:
+                self._sig.inspected.emit(None, str(ex))
+            except Exception as ex:
+                self._sig.inspected.emit(None, f"Unexpected error: {ex}")
+
+        threading.Thread(target=run, daemon=True, name="inspect-model").start()
+
+    def _on_inspected(self, insp, error: str) -> None:
+        self.check.setEnabled(True)
+        if insp is None:
+            self.status.setText(f"<span style='color:{theme.RED}'>{error}</span>")
+            return
+        self._insp = insp
+        self.status.setText(f"<span style='color:{theme.LIME}'>✓ CTranslate2 model found.</span>")
+        self.name.setText(insp.name)
+        self.family.setCurrentIndex(max(0, self.family.findData(insp.family)))
+        src, dst = insp.pair or (self.settings.source_lang, self.settings.target_lang)
+        self.src.setCurrentIndex(max(0, self.src.findData(src)))
+        self.dst.setCurrentIndex(max(0, self.dst.findData(dst)))
+        self.form.show()
+        self._update_form()
+        self.adjustSize()
+
+    def _update_form(self) -> None:
+        insp, fam = self._insp, self.family.currentData()
+        if insp is None:
+            return
+        self.pair_row.setVisible(fam in models.PAIR_FAMILIES)
+        if fam == "sugoi":
+            self.src.setCurrentIndex(self.src.findData("ja"))
+            self.dst.setCurrentIndex(self.dst.findData("en"))
+        missing = insp.missing_for(fam)
+        size = insp.size_mb(fam)
+        where = "Uses the folder as it is (nothing is copied)." if insp.local else (
+            f"Download: {size / 1000:.1f} GB." if size >= 1000 else f"Download: {size} MB.")
+        if missing:
+            self.detail.setText(
+                f"<span style='color:{theme.AMBER}'>Missing for this type: {', '.join(missing)}.</span>"
+                " Pick another type, or another model."
+            )
+        else:
+            self.detail.setText(f"{where} Files: {', '.join(insp.files_for(fam))}.")
+        self.add.setEnabled(not missing)
+
+    def _on_add(self) -> None:
+        fam = self.family.currentData()
+        pair = (self.src.currentData(), self.dst.currentData()) if fam in models.PAIR_FAMILIES else None
+        if pair and pair[0] == pair[1]:
+            self.status.setText(f"<span style='color:{theme.RED}'>Source and target language must differ.</span>")
+            return
+        try:
+            self.spec = models.add_custom(self._insp, fam, self.name.text(), pair)
+        except TranslationError as ex:
+            self.status.setText(f"<span style='color:{theme.RED}'>{ex}</span>")
+            return
+        self.accept()
